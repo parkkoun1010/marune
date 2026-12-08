@@ -1,0 +1,40 @@
+/* The violet halo and warm light in Iru's artwork continue across landing and sign-in. */
+.landing-background {
+  position: relative;
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse min(68vw, 490px) 115px at 50% 174px, rgba(174, 88, 212, 0.19), transparent 86%),
+    radial-gradient(ellipse min(92vw, 700px) 390px at 50% 120px, rgba(101, 65, 228, 0.34), transparent 94%),
+    radial-gradient(ellipse min(96vw, 920px) 570px at 83% 31%, rgba(107, 59, 181, 0.34), transparent 88%),
+    radial-gradient(ellipse min(89vw, 780px) 650px at 16% 54%, rgba(70, 70, 192, 0.32), transparent 89%),
+    radial-gradient(ellipse min(94vw, 820px) 510px at 79% 78%, rgba(120, 62, 178, 0.31), transparent 92%),
+    radial-gradient(ellipse min(90vw, 820px) 340px at 48% 100%, rgba(110, 59, 157, 0.20), transparent 92%),
+    linear-gradient(164deg, #090824, #10102d 48%, #0b0a23);
+}
+.landing-background::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background-image:
+    radial-gradient(circle at 7% 23%, rgba(250, 171, 106, 0.85) 0.7px, transparent 2px),
+    radial-gradient(circle at 16% 55%, rgba(181, 157, 246, 0.65) 0.6px, transparent 1.6px),
+    radial-gradient(circle at 24% 30%, rgba(248, 189, 123, 0.60) 0.55px, transparent 1.4px),
+    radial-gradient(circle at 33% 72%, rgba(173, 142, 241, 0.56) 0.7px, transparent 1.5px),
+    radial-gradient(circle at 42% 20%, rgba(181, 157, 246, 0.63) 0.55px, transparent 1.5px),
+    radial-gradient(circle at 58% 41%, rgba(255, 188, 119, 0.69) 0.5px, transparent 1.6px),
+    radial-gradient(circle at 67% 83%, rgba(169, 143, 243, 0.55) 0.55px, transparent 1.6px),
+    radial-gradient(circle at 78% 33%, rgba(190, 169, 253, 0.66) 0.6px, transparent 1.6px),
+    radial-gradient(circle at 86% 68%, rgba(246, 186, 130, 0.76) 0.7px, transparent 2px),
+    radial-gradient(circle at 94% 52%, rgba(175, 149, 247, 0.57) 0.55px, transparent 1.6px);
+  background-size: 100% 367px, 100% 557px, 100% 409px, 100% 479px, 100% 607px,
+    100% 463px, 100% 523px, 100% 389px, 100% 613px, 100% 317px;
+  background-repeat: repeat-y;
+  opacity: 0.72;
+}
+
+.landing-panel {
+  --landing-panel-divider: #544565;
+  border: 3px solid;
+  border-color: #a58a99 #675676 #3c304f #806a8c;
+  border-radius: 16px;
+  background: linear-gradient(155deg, #100d23, #070919);
+  box-shadow: inset 0 0 0 1px #322640, 0 4px 0 #080615, 0 10px 24px rgba(5, 3, 16, 0.34);
+}

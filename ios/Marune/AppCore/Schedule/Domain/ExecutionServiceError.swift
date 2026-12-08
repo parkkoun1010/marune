@@ -1,0 +1,49 @@
+import Foundation
+
+enum ExecutionServiceError: Error, Equatable, Sendable {
+    case deviceIDMustNotBeEmpty
+    case executionRecordNotFound(UUID)
+    case staleExecutionRecord(UUID)
+    case currentExecutionRecordAlreadyExists(UUID)
+    case multipleCurrentExecutionRecords(UUID)
+    case scheduleBlockMustBePlanned(UUID)
+    case openTimerAlreadyExistsForDevice(String)
+    case multipleOpenTimersForDevice(String)
+    case executionRecordIsVoided(UUID)
+    case executionRecordMustBeInProgress(UUID)
+    case executionRecordMustUseExactTimer(UUID)
+    case timerMustBePausedBeforeResume(UUID)
+    case timerSessionNotFound(UUID)
+    case multipleOpenTimerSessions(UUID)
+    case invalidTimerTimestamp
+    case timerFinalizeStateNotAllowed(ExecutionState)
+    case timerHasNoActivity(UUID)
+    case durationSecondsMustNotBeNegative
+    case invalidManualExecutionState(ExecutionState)
+    case invalidManualStateDuration
+    case actualTimeRangeMustBeComplete
+    case invalidActualTimeRange
+    case percentageOutOfRange(Double)
+    case percentageExecutionCannotBeAllDay
+    case appleExecutionRequiresAttendanceAPI
+    case importedAttendanceRequiresAppleFixed
+    case finalizedExecutionRequired(UUID)
+    case invalidReplacementTimestamp
+    case replacementBlockMismatch
+    case replacementRequiresScheduledBlockContext
+    case missingScheduledBlockIDSnapshot(UUID)
+    case missingPlannedStartSnapshot(UUID)
+    case missingPlannedEndSnapshot(UUID)
+    case invalidPlannedSnapshotRange(UUID)
+    case executionValueIsCorrupted(UUID)
+    case executionSourceStateIsCorrupted(UUID)
+    case executionSessionIsCorrupted(UUID)
+    case executionSessionsOverlap(UUID)
+    case openExecutionSessionMustBeLast(UUID)
+    case executionActualStartIsCorrupted(UUID)
+    case executionActualEndIsCorrupted(UUID)
+    case executionDurationIsCorrupted(UUID)
+    case finalizedRecordHasOpenSession(UUID)
+    case nonTimerRecordHasSessions(UUID)
+    case persistenceFailure
+}

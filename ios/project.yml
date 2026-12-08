@@ -1,0 +1,140 @@
+name: Marune
+
+options:
+  bundleIdPrefix: com.parkgeon
+  createIntermediateGroups: true
+  deploymentTarget:
+    iOS: "26.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  Marune:
+    type: application
+    platform: iOS
+    sources:
+      - path: Marune
+      - path: MaruneAppResources
+        type: folder
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.parkgeon.Marune
+        GENERATE_INFOPLIST_FILE: false
+        INFOPLIST_FILE: Marune/Info.plist
+        INFOPLIST_KEY_UILaunchScreen_Generation: true
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
+        INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription: "Apple 캘린더의 일정을 Marune로 가져오려면 캘린더 접근이 필요해요."
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: false
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: false
+
+  MaruneValidation:
+    type: application
+    platform: iOS
+    sources:
+      - path: Marune
+      - path: MaruneAppResources
+        type: folder
+      - path: MaruneValidationResources
+        type: folder
+    settings:
+      base:
+        PRODUCT_NAME: "Marune Validation"
+        PRODUCT_MODULE_NAME: Marune
+        PRODUCT_BUNDLE_IDENTIFIER: com.parkgeon.Marune.validation
+        GENERATE_INFOPLIST_FILE: false
+        INFOPLIST_FILE: Marune/Info.plist
+        INFOPLIST_KEY_UILaunchScreen_Generation: true
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
+        INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription: "Apple 캘린더의 일정을 Marune로 가져오려면 캘린더 접근이 필요해요."
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: false
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: false
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG MARUNE_CONTROLLED_VALIDATION"
+
+  MaruneValidationTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: MaruneTests
+    dependencies:
+      - target: MaruneValidation
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.parkgeon.Marune.validationTests
+        GENERATE_INFOPLIST_FILE: true
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Marune Validation.app/Marune Validation"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG MARUNE_CONTROLLED_VALIDATION_TESTS"
+
+  MaruneTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: MaruneTests
+    dependencies:
+      - target: Marune
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.parkgeon.MaruneTests
+        GENERATE_INFOPLIST_FILE: true
+
+  MaruneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: MaruneUITests
+    dependencies:
+      - target: Marune
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.parkgeon.MaruneUITests
+        GENERATE_INFOPLIST_FILE: true
+
+  MaruneValidationUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: MaruneValidationUITests
+    dependencies:
+      - target: MaruneValidation
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.parkgeon.MaruneValidationUITests
+        GENERATE_INFOPLIST_FILE: true
+
+schemes:
+  Marune:
+    build:
+      targets:
+        Marune: all
+        MaruneTests: [test]
+    test:
+      gatherCoverageData: true
+      targets:
+        - name: MaruneTests
+        - name: MaruneUITests
+
+  MaruneValidation:
+    build:
+      targets:
+        MaruneValidation: all
+        MaruneValidationTests: [test]
+    run:
+      config: Debug
+    test:
+      gatherCoverageData: true
+      targets:
+        - name: MaruneValidationTests
+        - name: MaruneValidationUITests

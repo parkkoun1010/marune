@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ko">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Marune</title>
+  <meta name="description" content="보통 주를 기준으로 일정을 정리하고, 새 일정에 맞춰 이번 주 계획을 조정해요.">
+  <meta name="theme-color" content="#05081A">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Marune">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="../assets/favicon.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="../assets/landing-theme.css">
+  <link rel="stylesheet" href="app.css?v=20261208-guide-anchor">
+  <script type="module" src="shell.js"></script>
+</head>
+
+<body>
+  <div id="boot" class="boot" role="status">시간표 준비 중</div>
+  <div id="start" class="start-host" hidden></div>
+  <div id="app" hidden>
+    <header class="bar">
+      <div id="bar-manage" class="bar__actions"></div>
+      <div id="bar-title" class="bar__title"></div>
+      <button id="add" class="icon-btn" type="button" aria-label="추가"></button>
+    </header>
+    <main id="view" class="view"></main>
+    <nav id="tabbar" class="tabbar" aria-label="탭"></nav>
+  </div>
+  <dialog class="launch-notice" id="launch-notice" aria-labelledby="launch-notice-title">
+    <button class="icon-btn launch-notice__close" aria-label="닫기" type="button"></button>
+    <h2 id="launch-notice-title" tabindex="-1" autofocus>iOS 소식 받기</h2>
+    <p>이메일을 남기면 iOS 앱이 출시될 때 알려요.<br>신청하면 출시 후 <strong>유료 서비스를 3개월간 무료</strong>로 쓸 수 있어요.</p>
+    <form class="launch-notice__form" novalidate>
+      <label class="field">이메일
+        <input name="email" class="select" type="email" inputmode="email" autocomplete="email" maxlength="254" placeholder="이메일 주소" aria-describedby="launch-notice-error">
+      </label>
+      <p class="error" id="launch-notice-error" data-email-error hidden></p>
+      <button class="btn btn--primary btn--wide" type="submit">출시 알림 신청</button>
+      <p class="status" role="status"></p>
+    </form>
+  </dialog>
+  <div id="layer"></div>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script>
+    if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  </script>
+</body>
+
+</html>
