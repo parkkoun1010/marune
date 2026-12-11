@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import * as PRESET from '../demo/preset.js';
 import { fromPreset, recordId } from '../core/model.js';
 import { stamp } from '../core/time.js';
-import { deleteEvent, lifePieces, readWeek, refillWeek, saveEvent, stampWeek, usualChanged } from '../core/week.js';
+import { deleteEvent, lifePieces, lifeUnder, readWeek, refillWeek, saveEvent, stampWeek } from '../core/week.js';
 
 const WEEK = '2026-12-07';
 const at = (day, hhmm) => stamp(WEEK, day * 1440 + Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3)));
@@ -70,12 +70,33 @@ test('a new 일정 pushes out every plan it covers by a minute that has not star
   assert.equal(before.pushed.length, 1);
 });
 
+test('a new 일정 leaves the plans in keep planned beside it and pushes out the rest (+ 일정\'s 그대로 두기)', () => {
+  const data = example();
+  const exercise = plan(data, 'exercise', 2, 1140), reading = plan(data, 'reading', 2, 1260);
+  const out = saveEvent(data, event('e1', '친구 약속', at(2, '19:00'), at(2, '22:00')), at(0, '07:00'), { keep: [exercise.id] });
+  assert.deepEqual(out.pushed, [reading.id]);
+  const after = write(data, out.patch);
+  assert.equal(plan(after, 'exercise', 2, 1140).state, 'planned');
+  assert.equal(plan(after, 'reading', 2, 1260).state, 'pushed');
+});
+
 test('two 일정 cannot overlap', () => {
   let data = example();
   data = write(data, saveEvent(data, event('e1', '약속', at(1, '18:00'), at(1, '20:00')), at(0, '07:00')).patch);
   const out = saveEvent(data, event('e2', '회의', at(1, '19:45'), at(1, '21:00')), at(0, '07:00'));
   assert.equal(out.error, 'overlap');
   assert.equal(out.with.id, 'e1');
+});
+
+test('an 일정 that has not started moves only to a time that has not come, as on iOS; a new one may be in the past', () => {
+  let data = example();
+  data = write(data, saveEvent(data, event('e1', '약속', at(1, '18:00'), at(1, '20:00')), at(0, '07:00')).patch);
+  const now = at(1, '12:00');
+  assert.equal(saveEvent(data, event('e1', '약속', at(1, '09:00'), at(1, '11:00')), now).error, 'past');
+  assert.equal(saveEvent(data, event('e1', '약속', at(1, '12:00'), at(1, '14:00')), now).error, undefined, 'now itself is not past');
+  assert.equal(saveEvent(data, event('e1', '약속 장소', at(1, '18:00'), at(1, '20:00')), at(1, '19:00')).error, undefined,
+    'a started one keeps its time and still saves');
+  assert.equal(saveEvent(data, event('e2', '병원', at(0, '09:00'), at(0, '10:00')), now).error, undefined, 'a new 일정 may be in the past');
 });
 
 test('deleting an 일정 gives back what it pushed out, unless something else stands there or its time has come', () => {
@@ -143,23 +164,16 @@ test('a task\'s recorded minutes come off its 예상 시간 for the deadline che
 test('이번 주 다시 채우기 restamps only what changed, from now on, and keeps what started or has a record', () => {
   const data = example();
   const doc = data.weeks[0];
-  assert.equal(usualChanged(data, doc), false);
-  // Saving a slot unchanged, with its fields in another order, is no change.
-  const s0 = data.slots[0];
-  data.slots[0] = { days: s0.days, end: s0.end, id: s0.id, item: s0.item, shortenable: s0.shortenable, start: s0.start };
-  assert.equal(usualChanged(data, doc), false);
   // Exercise moves from 19:00 to 20:00 on Monday, Wednesday, Friday; it is Wednesday 12:00.
   const slot = data.slots.find((s) => s.item === 'exercise');
   slot.start = 1200; slot.end = 1260;
   const free = data.slots.find((s) => s.free && s.days.includes(0) && s.start === 1200);
   free.start = 1260; free.rest = 60; // 자유 21:00-23:00 keeps its hour of 꼭 쉬는 시간
-  assert.equal(usualChanged(data, doc), true);
   const next = refillWeek(data, doc, 2 * 1440 + 720);
   const ex = (day) => next.plans.filter((p) => p.item === 'exercise' && p.day === day).map((p) => p.start);
   assert.deepEqual(ex(0), [1140]); // Monday has passed: kept as it was
   assert.deepEqual(ex(2), [1200]);
   assert.deepEqual(ex(4), [1200]);
-  assert.equal(usualChanged(data, next), false);
   assert.equal(next.plans.filter((p) => p.item === 'english').length, 5);
 });
 
@@ -182,4 +196,20 @@ test('보호 일정 that pass midnight reach the next day, and last Sunday\'s re
   // Not in force before its first date.
   data.life[0].from = '2026-12-08';
   assert.deepEqual(lifePieces(data, WEEK).map((p) => [p.day, p.start, p.end]), [[6, 1380, 1440]]);
+});
+
+test('the 보호 일정 under an 일정 read as iOS lines them: the whole occurrence, its travel, by time and once', () => {
+  const frame = (id, title, days, start, end, more = {}) => ({ id, title, days, start, end, need: null, from: null, to: null,
+    travelBefore: 0, travelAfter: 0, category: null, project: null, ...more });
+  const data = { life: [
+    frame('class', '수업', [0, 1, 2, 3, 4], 540, 720, { travelBefore: 30 }),
+    frame('sleep', '수면', [0, 1, 2, 3, 4, 5, 6], 1380, 1440 + 420),
+    frame('meal', '식사', [0, 1, 2, 3, 4, 5, 6], 720, 840, { need: 30 }),
+  ] };
+  // Tuesday 06:00–10:00: Monday night's sleep reaches it, then the travel and the class.
+  assert.deepEqual(lifeUnder(data, { start: at(1, '06:00'), end: at(1, '10:00') }), ['수면 23:00–07:00', '수업 이동 08:30–09:00', '수업 09:00–12:00']);
+  // A 유동 one is left out, as iOS leaves out flexibleProtected.
+  assert.deepEqual(lifeUnder(data, { start: at(1, '12:00'), end: at(1, '13:00') }), []);
+  // Over two days each line is said once.
+  assert.deepEqual(lifeUnder(data, { start: at(1, '08:00'), end: at(2, '10:00') }), ['수업 이동 08:30–09:00', '수업 09:00–12:00', '수면 23:00–07:00']);
 });

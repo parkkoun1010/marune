@@ -9,7 +9,7 @@ import { emptyData, fromPreset } from '../core/model.js';
 import { applyPatch } from '../core/patch.js';
 import { applyReport, makeReport, toggleProposal } from '../core/replan.js';
 import { stamp } from '../core/time.js';
-import { readWeek, saveEvent, stampWeek, usualChanged } from '../core/week.js';
+import { readWeek, saveEvent, stampWeek } from '../core/week.js';
 
 const WEEK = '2026-12-07';
 const NOW = WEEK + 'T07:00';
@@ -56,7 +56,9 @@ for (const q of [null, ...PRESET.QUICK_EVENTS]) {
 
     const a = makeReport(mine), b = demoReport(theirs);
     const displayChanges = a.changes.map(({ moves, requires, ...change }) => change);
-    assert.deepEqual({ ...a, changes: displayChanges, pushedOut: plain(a.pushedOut) }, { ...b, pushedOut: plain(b.pushedOut) });
+    // The app names the bar of 일정 with no 카테고리 as iOS does (P38); the landing's demo names it by the 일정.
+    const named = (bars) => bars.map((bar) => (bar.id === 'event-none' ? { ...bar, name: '카테고리 없음' } : bar));
+    assert.deepEqual({ ...a, changes: displayChanges, pushedOut: plain(a.pushedOut) }, { ...b, bars: named(b.bars), pushedOut: plain(b.pushedOut) });
     if (q) assert.ok(a.pushedOut.length > 0, 'the quick event pushes something out');
   });
 }
@@ -147,7 +149,6 @@ test('changing a routine’s availability unlocks a weekend proposal without res
 
   const changed = applyPatch(weekWithEvent, { put: { routines: [{ ...routine, availability: { kind: 'anytime' } }] } });
   assert.equal(changed.weeks[0], week);
-  assert.equal(usualChanged(changed, week), false);
   const report = makeReport(readWeek(changed, week, minute));
   const exercise = report.changes.find((change) => change.item === routine.key);
   assert.ok(exercise?.moves.some((move) => move.day === 5 && move.start >= 840 && move.end <= 960 && move.end - move.start === 60));

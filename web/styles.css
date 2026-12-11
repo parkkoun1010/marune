@@ -131,10 +131,16 @@ main > section + section::before {
   border: 1px solid var(--amber); background: rgba(255, 178, 76, 0.1); color: #ffcb86;
 }
 .top__launch:hover { background: rgba(255, 178, 76, 0.19); }
+/* Three header buttons fit a phone only beside the icon; the name stays for screen readers. */
+@media (max-width: 480px) {
+  .brand span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .top__actions { gap: 4px; }
+  .top__actions .btn { padding-inline: 8px; font-size: 13px; }
+}
 @media (max-width: 359px) {
   .top { column-gap: 6px; }
   .brand { gap: 5px; font-size: 17px; }
-  .top__actions .btn { padding-inline: 6px; font-size: 13px; }
+  .top__actions .btn { padding-inline: 5px; font-size: 13px; }
 }
 
 @media (min-width: 600px) {

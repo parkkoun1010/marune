@@ -1,10 +1,12 @@
-// 시작 알림 (CA-13) on the web: 관리 › 알림 picks when, and while the app or its tab is open the alerts come as a
-// banner over the app, or as the browser's notification when the tab is in the background and notifications are
-// allowed. There is no push server, so nothing comes while the app is closed; an alert missed then still shows when
-// the app opens, until a little after its start. What was shown is kept in this browser so a reload does not repeat it.
+// 시작 알림 (CA-13) on the web: 관리 › 알림 picks when, and once notifications are allowed, as iOS sets alerts only
+// then, they come while the app or its tab is open: a banner over the app, or the browser's notification when the tab
+// is in the background. There is no push server, so nothing comes while the app is closed; an alert missed then still
+// shows when the app opens, until a little after its start. What was shown is kept in this browser so a reload does not
+// repeat it. A tap opens Today's 일 view of today, unless a sheet is open: then that editor stays as it is (iOS D49).
 
+import { dateKey } from '../../core/time.js';
 import { now } from '../clock.js';
-import { go } from '../shell.js';
+import { go, openItem } from '../shell.js';
 import { store } from '../store.js';
 import { button, field, h, openSheet } from '../ui.js';
 import { LEADS, MEMO_TIMES, alertsBetween, stillDue } from './logic/alerts.js';
@@ -17,6 +19,7 @@ let timer = null;
 const choices = () => ({ ...OFF, ...(store.settings.alerts ?? {}) });
 const anyOn = (c) => c.event != null || c.plan != null || c.memo != null;
 const supported = () => typeof Notification === 'function';
+const allowed = () => supported() && Notification.permission === 'granted';
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const standalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 
@@ -48,7 +51,7 @@ function banner(alert) {
   }
   while (host.children.length >= 3) host.firstElementChild.remove();
   const node = h('div', { class: 'alert-banner', role: 'alert' },
-    h('button', { type: 'button', class: 'alert-banner__body', onclick: () => { node.remove(); go('today'); } },
+    h('button', { type: 'button', class: 'alert-banner__body', onclick: () => { node.remove(); openToday(); } },
       h('strong', null, alert.title), h('span', null, alert.body)),
     button('닫기', () => node.remove(), { kind: 'plain', small: true }));
   host.append(node);
@@ -62,19 +65,27 @@ async function system(alert) {
       return true;
     }
     const n = new Notification(alert.title, { body: alert.body, tag: alert.tag, icon: 'icons/icon-192.png' });
-    n.onclick = () => { focus(); go('today'); n.close(); };
+    n.onclick = () => { focus(); openToday(); n.close(); };
     return true;
   } catch (_) {
     return false;
   }
 }
 
-/** Shows one alert: a banner while the app is in view, else the browser's notification when allowed. */
+/** Today's 일 view of today, unless a sheet is open: an open editor is kept as it is. */
+function openToday() {
+  if (document.body.classList.contains('has-sheet')) return;
+  go('today');
+  openItem('calendarDate', dateKey(now()));
+}
+
+/** Shows one alert: a banner while the app is in view, else the browser's notification. Only once allowed. */
 async function deliver(alert) {
+  if (!allowed()) return;
   if (document.visibilityState === 'visible') {
     banner(alert);
     markShown(alert);
-  } else if (supported() && Notification.permission === 'granted' && await system(alert)) {
+  } else if (await system(alert)) {
     markShown(alert);
   }
   // Otherwise it waits: a banner when the app is back in view, while it is still due.
@@ -102,6 +113,8 @@ export function startAlerts() {
     if (collections.some((c) => ['settings', 'weeks', 'events', 'memos', 'records', 'routines', 'projects', 'tasks'].includes(c))) check();
   });
   document.addEventListener('visibilitychange', check);
+  // The service worker hands over a tap on a notification while the app is open.
+  navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data?.type === 'marune-open') openToday(); });
   setInterval(check, 30000);
   check();
 }
@@ -134,13 +147,14 @@ export function openAlertSettings() {
         field('일정', choice(LEADS, c.event, (v) => set('event', v))),
         field('할 일과 루틴', choice(LEADS, c.plan, (v) => set('plan', v))),
         field('메모', choice(MEMO_TIMES, c.memo, (v) => set('memo', v)))));
-      const notes = h('div', { class: 'alert-notes' }, h('p', { class: 'note' }, '웹 알림은 마룬이 열려 있을 때만 보여요.'));
-      if (isIOS() && !standalone()) notes.append(h('p', { class: 'note' }, 'iPhone에서 알림을 받으려면 마룬을 홈 화면에 추가해 주세요.'));
-      else if (!supported()) notes.append(h('p', { class: 'note' }, '이 브라우저에서는 앱 안에서만 알림을 볼 수 있어요.'));
-      if (anyOn(c) && supported() && Notification.permission === 'denied') notes.append(h('p', { class: 'warn' }, '브라우저 알림이 꺼져 있어 앱 안에서만 알림을 볼 수 있어요.'));
-      if (anyOn(c) && supported() && Notification.permission === 'default') {
-        notes.append(button('브라우저 알림 허용', async () => { await Notification.requestPermission().catch(() => {}); sheet.refresh(); }, { kind: 'quiet', wide: true }));
+      // iOS says only when its alerts are turned off; a browser also needs these lines on what it cannot do.
+      const notes = h('div', { class: 'alert-notes' });
+      if (anyOn(c) && supported() && Notification.permission === 'denied') {
+        notes.append(h('p', { class: 'warn' }, isIOS() ? 'iPhone 설정에서 알림이 꺼져 있어요.' : '브라우저 설정에서 알림이 꺼져 있어요.'));
       }
+      notes.append(h('p', { class: 'note' }, '웹 알림은 마룬이 열려 있을 때만 보여요.'));
+      if (isIOS() && !standalone()) notes.append(h('p', { class: 'note' }, 'iPhone에서 알림을 받으려면 마룬을 홈 화면에 추가해 주세요.'));
+      else if (!supported()) notes.append(h('p', { class: 'note' }, '이 브라우저에서는 알림을 받을 수 없어요.'));
       body.append(notes);
     },
   });

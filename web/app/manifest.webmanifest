@@ -1,7 +1,7 @@
 {
   "name": "Marune",
   "short_name": "Marune",
-  "description": "내가 정한 보통 주를 기준으로 이번 주를 맞추는 시간표",
+  "description": "내가 정한 평소 시간표를 기준으로 이번 주를 맞춰요",
   "lang": "ko",
   "start_url": "./",
   "scope": "./",

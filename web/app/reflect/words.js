@@ -14,9 +14,6 @@ export function nowStamp() {
 /** 0 for Monday, as DAY_NAMES counts. */
 const weekday = (date) => (new Date(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10))).getDay() + 6) % 7;
 
-/** '12월 9일 수요일'. */
-export const dayTitle = (date) => `${monthDay(date)} ${DAY_NAMES[weekday(date)]}`;
-
 /** '12월 9일 (수)', with the year when it is not this year's. */
 export function dayShort(date, nowS = nowStamp()) {
   const year = date.slice(0, 4) === nowS.slice(0, 4) ? '' : `${Number(date.slice(0, 4))}년 `;
@@ -36,15 +33,21 @@ export function range(start, end) {
 /** '12월 9일 (수) 15:00–17:00'. */
 export const when = (start, end, nowS) => `${dayShort(start.slice(0, 10), nowS)} ${range(start, end)}`;
 
+/** A block's time in Reflect's 일정별 기록: '11월 13일 목 09:00–10:00', naming the end's day when it is another, never a year. */
+export function interval(start, end) {
+  const day = (s) => `${monthDay(s.slice(0, 10))} ${DAY_NAMES[weekday(s.slice(0, 10))][0]}`;
+  const head = `${day(start)} ${start.slice(11, 16)}`;
+  return end.slice(0, 10) === start.slice(0, 10) ? `${head}–${end.slice(11, 16)}` : `${head}–${day(end)} ${end.slice(11, 16)}`;
+}
+
+/** Reflect's date: '11월 17일', '2027년 1월 5일' in a year other than now's, and ' 15:00' after it for a stamp. */
+export function dateText(value, nowS = nowStamp()) {
+  const year = value.slice(0, 4) === nowS.slice(0, 4) ? '' : `${Number(value.slice(0, 4))}년 `;
+  return `${year}${monthDay(value.slice(0, 10))}${value.length > 10 ? ` ${value.slice(11, 16)}` : ''}`;
+}
+
 /** A record state's name: 완료, 일부, 못 함, 기록 없음, 진행 중, 예정. */
 export const STATE_NAMES = { done: '완료', partial: '일부', missed: '못 함', unknown: '기록 없음', ongoing: '진행 중', scheduled: '예정' };
-
-/** What a record says in a row: '완료', '완료 50분' when minutes were entered, '일부 45분', '못 함'. */
-export function recordText(record) {
-  if (!record) return STATE_NAMES.unknown;
-  const name = STATE_NAMES[record.status];
-  return record.status !== 'missed' && record.minutes ? `${name} ${duration(record.minutes)}` : name;
-}
 
 export function duration(minutes) {
   const h = Math.trunc(minutes / 60), m = minutes % 60;

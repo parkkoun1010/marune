@@ -45,7 +45,7 @@ function words(row, titles) {
       detail = row.free > 0 ? `${named}을 써요` : `${named}에 넣어요`;
     }
   }
-  if (row.travel > 0) detail += `, 뒤에 이동 ${duration(row.travel)}`;
+  if (row.travel > 0) detail += ` · 뒤에 이동 ${duration(row.travel)}`;
   return [title, detail];
 }
 
@@ -150,7 +150,7 @@ export function makeReport(read) {
     if (bar) { bar.events = minutes; continue; }
     const c = read.categoryInfo?.[key];
     bars.push({
-      id: `event-${key}`, name: key === NONE ? read.eventTitle : c?.name ?? '일정', color: key === NONE ? null : c?.color ?? null,
+      id: `event-${key}`, name: key === NONE ? '카테고리 없음' : c?.name ?? '일정', color: key === NONE ? null : c?.color ?? null,
       usual: 0, target: 0, now: 0, events: minutes,
     });
   }

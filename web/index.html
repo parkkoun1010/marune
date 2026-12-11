@@ -10,7 +10,7 @@
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="apple-touch-icon" href="assets/icon.png">
   <link rel="stylesheet" href="assets/landing-theme.css">
-  <link rel="stylesheet" href="styles.css?v=20261208-hero-cta">
+  <link rel="stylesheet" href="styles.css?v=20261208-maker-link">
   <script>
     // Result links shared from the 2-minute survey used to point at the site root.
     if (/[?&]type=/.test(location.search)) {
@@ -32,7 +32,7 @@
       }, { once: true });
     }
   </script>
-  <script type="module" src="js/main.js?v=20261208-web-cta"></script>
+  <script type="module" src="js/main.js?v=20261208-usual-term"></script>
 </head>
 
 <body class="landing-background">
@@ -40,6 +40,7 @@
   <header class="top">
     <a class="brand" href="#main"><img src="assets/icon.png" alt="" width="32" height="32"><span>Marune</span></a>
     <nav class="top__actions" aria-label="마룬 체험과 출시 소식">
+      <a class="btn btn--quiet" href="maker/">제작자의 소개</a>
       <a class="btn top__launch" href="#beta">iOS 출시 알림</a>
       <a class="btn btn--primary" href="app/?from=landing" data-web-app-link>웹에서 사용하기</a>
     </nav>
@@ -177,7 +178,7 @@
 
           <div class="demo__week">
             <div class="week-head">
-              <h3 id="week-title" tabindex="-1">보통 주</h3>
+              <h3 id="week-title" tabindex="-1">평소 시간표</h3>
               <ul class="legend" id="legend" aria-label="카테고리"></ul>
             </div>
             <div class="week" id="week" role="img" aria-labelledby="week-title"></div>
@@ -210,7 +211,7 @@
   </main>
 
   <footer class="foot">
-    <p>&copy; 2026 Marune</p>
+    <p>&copy; 2026 Marune<a href="maker/" style="margin-left:16px;color:var(--text);text-underline-offset:3px">제작자의 소개</a></p>
     <p>문의 parkkoun1010@gmail.com</p>
   </footer>
 </body>

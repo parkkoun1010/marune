@@ -6,7 +6,7 @@ import { siteFunnel } from '../js/funnel.js';
 import { bindLaunchSignup, launchNoticeSeen, rememberLaunchNotice } from '../js/launch-notice.js';
 import { openAccount, openAccountCalendar, prepareAccount, renderAccountSignIn, startAccountAutosave } from './account.js';
 import { now } from './clock.js';
-import { pausedSetupGuide, rememberFirstUseComplete, showFirstUseCoach } from './coach.js?v=20261208-guide-anchor';
+import { pausedSetupGuide, showFirstUseCoach } from './coach.js?v=20261210-ios-parity';
 import { openAppFeedback } from './feedback.js';
 import { openManagementMenu } from './manage/menu.js';
 import { store } from './store.js';
@@ -14,25 +14,29 @@ import { track } from './track.js';
 import { ensureWeek } from './weeks.js';
 
 export { now };
-import { button, closeAllSheets, h, iconButton, openSheet, svg } from './ui.js';
+import { button, closeAllSheets, h, iconButton, openSheet, popPushed, restorePushed, stowPushed, svg } from './ui.js';
 
 const TABS = [['today', 'Today', 'today'], ['plan', 'Plan', 'plan'], ['reflect', 'Reflect', 'reflect']];
 const tabs = new Map();
 const manageEntries = [];
 const addEntries = [];
-let startScreen = null;
 const entryParams = new URLSearchParams(location.search);
 const requestedTab = entryParams.get('tab');
 let current = TABS.some(([id]) => id === requestedTab) ? requestedTab : 'today';
 let scheduled = false;
+let drawHeld = () => false;
+let drawWaits = false;
 let booted = false;
 let coach = null;
 
 // ---- registration
 
-/** A tab's screen. id: 'today' | 'plan' | 'reflect'. render({ header, root }) fills the bar's title side and the page. */
-export function registerTab(id, { render }) {
-  tabs.set(id, { render });
+/**
+ * A tab's screen. id: 'today' | 'plan' | 'reflect'. render({ header, root }) fills the bar's title side and the page;
+ * onReturn(), if given, runs before the tab is drawn again on coming back to it from another tab or the app.
+ */
+export function registerTab(id, { render, onReturn = null }) {
+  tabs.set(id, { render, onReturn });
   if (booted && id === current) schedule();
 }
 
@@ -46,13 +50,6 @@ export function registerManage(entry) {
 export function registerAdd(entry) {
   addEntries.push(entry);
   addEntries.sort((a, b) => a.order - b.order);
-}
-
-/**
- * First run, shown while settings.onboarded is false: render(root, finish), then finish with the setup patch.
- */
-export function registerStart(def) {
-  startScreen = def;
 }
 
 const openers = new Map();
@@ -75,10 +72,39 @@ export function refresh() {
   schedule();
 }
 
+// What Today and Plan keep while another tab shows: the screens pushed on them (관리) and where the page was scrolled.
+const kept = new Map();
+const scrolls = new Map();
+
+/**
+ * Shows `tab`. Today and Plan come back as they were left, with their date, view, scroll, and any 관리 they pushed;
+ * Reflect is built anew each time, as iOS keeps the first two and rebuilds Reflect (N2). The tab shown is drawn again
+ * from its top.
+ */
 export function go(tab) {
+  if (tab === current) {
+    scrollTo(0, 0);
+    render();
+    return;
+  }
+  const pushed = stowPushed();
+  if (current === 'reflect') for (const entry of pushed) entry.close({ immediate: true });
+  else {
+    kept.set(current, pushed);
+    scrolls.set(current, scrollY);
+  }
   current = tab;
-  scrollTo(0, 0);
+  restorePushed(kept.get(tab) ?? []);
+  kept.delete(tab);
+  tabs.get(tab)?.onReturn?.();
   render();
+  scrollTo(0, tab === 'reflect' ? 0 : scrolls.get(tab) ?? 0);
+}
+
+/** A tap on a tab: another tab shows it; the tab shown goes back to its first screen, and at it nothing happens (N3). */
+function tapTab(tab) {
+  if (tab === current) popPushed();
+  else go(tab);
 }
 
 export const currentTab = () => current;
@@ -123,7 +149,25 @@ function showReplayHint() {
 function schedule() {
   if (scheduled) return;
   scheduled = true;
-  requestAnimationFrame(() => { scheduled = false; render(); });
+  requestAnimationFrame(() => {
+    scheduled = false;
+    if (drawHeld()) { drawWaits = true; return; }
+    render();
+  });
+}
+
+/**
+ * A draw would drop what a finger holds, drags, swipes or pinches on Today's 일 and 주 (grid.js): while `held()` is
+ * true a store change or the clock's minute draws nothing, and drawWaiting() then draws what waited.
+ */
+export function holdDraws(held) {
+  drawHeld = held;
+}
+
+export function drawWaiting() {
+  if (!drawWaits) return;
+  drawWaits = false;
+  schedule();
 }
 
 function showCoach(fresh = false, resume = null) {
@@ -153,14 +197,9 @@ function tabButtons(onSelect) {
     'aria-current': current === id ? 'page' : 'false', onclick: () => onSelect(id) }, svg(icon), h('span', null, label)));
 }
 
+/** 관리, pushed into the tab shown with the bar of tabs still under it, as iOS's ≡ (N5). */
 function openManagement(options) {
-  return openManagementMenu(manageEntries, {
-    onAdd: () => openAdd(),
-    tabbar: () => h('nav', { class: 'tabbar', 'aria-label': '탭' }, tabButtons((id) => {
-      closeAllSheets();
-      if (id !== current) go(id);
-    })),
-  }, options);
+  return openManagementMenu(manageEntries, { onAdd: () => openAdd() }, options);
 }
 
 function showLaunchNotice() {
@@ -178,24 +217,12 @@ function showLaunchNotice() {
 }
 
 function render() {
-  els.boot.hidden = true;
-  if (!store.settings.onboarded && startScreen) {
-    document.body.classList.add('is-start');
-    els.app.hidden = true;
-    els.start.hidden = false;
-    els.start.textContent = '';
-    startScreen.render(els.start, async (patch, { guide = false } = {}) => {
-      if (patch) await store.completeSetup(patch, { kind: 'baseline', summary: '초기 시간표 저장' });
-      else await store.completeSetup({});
-      if (!guide) rememberFirstUseComplete(store.scope);
-      requestPersistence();
-      go('today');
-      showCoach(guide);
-    });
+  // A reset, here or in another tab, leaves the calendar not set up: opening it again sets it up (boot).
+  if (!store.settings.onboarded) {
+    location.reload();
     return;
   }
-  document.body.classList.remove('is-start');
-  els.start.hidden = true;
+  els.boot.hidden = true;
   els.app.hidden = false;
   els.view.dataset.screen = current;
   for (const b of els.tabbar.children) b.setAttribute('aria-current', b.dataset.tab === current ? 'page' : 'false');
@@ -208,7 +235,8 @@ function render() {
   scrollTo(0, y);
 }
 
-function openAdd(focusId = null) {
+/** The + menu, with the row of `focusId` focused; + 일정's 하나 더 추가 opens it again. */
+export function openAdd(focusId = null) {
   if (addEntries.length === 1) { addEntries[0].open(); return; }
   openSheet({
     title: '무엇을 추가할까요?',
@@ -272,7 +300,15 @@ async function boot() {
   els.add = add;
   add.append(svg('plus', 26));
   add.addEventListener('click', () => openAdd());
-  els.tabbar.append(...tabButtons(go));
+  els.tabbar.append(...tabButtons(tapTab));
+  // Coming back to the app reads the tab shown again, as iOS's return to the foreground (T69).
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !booted) return;
+    // As iOS's RootView, this week is stamped again on every return (P73).
+    ensureWeek(mondayOf(now())).catch(() => {});
+    tabs.get(current)?.onReturn?.();
+    schedule();
+  });
   showLaunchNotice();
   const scope = await prepareAccount();
   if (!scope) {
@@ -283,15 +319,27 @@ async function boot() {
     renderAccountSignIn(els.start);
     return;
   }
+  // First run (S1): a calendar the account did not fill opens at once on Today with the first-use guide (S23). The web
+  // has no first screen; 박건 chose the guide (2026-12-11).
+  let firstRun = false;
   try {
     await store.open(scope);
     await openAccountCalendar();
+    if (!store.settings.onboarded) {
+      await store.completeSetup({});
+      firstRun = true;
+    }
   } catch (err) {
     els.boot.hidden = true;
     els.app.hidden = true;
     els.start.hidden = false;
-    els.start.append(h('div', { class: 'start' }, h('h1', { class: 'start__title' }, '저장 공간 사용 불가'),
-      h('p', { class: 'start__text' }, '일반 브라우저 창에서 사이트 데이터 저장을 허용한 후 다시 열어 보세요.')));
+    // As iOS (S48): data the app cannot vouch for is left untouched behind 데이터 복구가 필요해요.
+    els.start.append(err?.recovery
+      ? h('div', { class: 'start' }, h('h1', { class: 'start__title' }, '데이터 복구가 필요해요'),
+        h('p', { class: 'start__text' }, '저장된 데이터를 확인하지 못해서 지금은 데이터를 바꿀 수 없어요.'),
+        h('p', { class: 'start__text' }, '앱을 다시 실행해도 같은 화면이 보이면 백업을 지우지 말고 문의해 주세요.'))
+      : h('div', { class: 'start' }, h('h1', { class: 'start__title' }, 'Marune을 열 수 없어요'),
+        h('p', { class: 'start__text' }, '저장된 데이터를 열지 못했어요. 앱을 다시 실행해 주세요.')));
     console.error(err);
     return;
   }
@@ -306,7 +354,8 @@ async function boot() {
   store.subscribe(schedule);
   track('app_open');
   render();
-  showCoach();
+  showCoach(firstRun);
+  if (firstRun) requestPersistence();
 }
 
 boot();

@@ -1,10 +1,11 @@
-// 검색 (CA-12): every word typed must be in a thing's names (its title, place, project, and 카테고리), case and width
-// aside. Dated things are planned blocks, 일정, and 메모 from a year back to a year ahead: what is still to come first,
-// nearest first, and what is past below, newest first. Undated things are 할 일, 프로젝트, and 루틴, a title that starts
-// with what was typed first. 보호 일정, and plans pushed out, taken back, or cancelled, are not found.
+// 검색 (CA-12), as iOS's ScheduleSearchIndex: every word typed must be in a block's names (its title, place, project,
+// and 카테고리), case and width aside. Blocks are planned plans, 일정, and 메모 from a year back to a year ahead: what
+// is still to come first, nearest first, and what is past below, newest first. 할 일, 프로젝트, and 루틴 themselves are
+// not found (D42), nor 보호 일정, nor plans pushed out, taken back, or cancelled.
 
 import { itemOf } from '../../../core/model.js';
 import { addDays, dayKey, stamp } from '../../../core/time.js';
+import { rowIcon } from './today.js';
 
 /** Case and width folded, so 'ＡＰＩ' finds 'api'. */
 export const fold = (text) => String(text ?? '').normalize('NFKC').toLowerCase();
@@ -40,7 +41,7 @@ export function buildIndex(data, nowStamp) {
       const o = owner(found);
       const task = p.task && p.task !== p.item ? data.tasks.find((t) => t.id === p.task) : null;
       out.push({
-        type: 'plan', id: p.id, title: found.item.title, kind: found.kind, category: o.category, start, end,
+        type: 'plan', id: p.id, title: found.item.title, kind: found.kind, source: p.source, category: o.category, start, end,
         names: names(found.item.title, task?.title, found.kind === 'project' ? null : o.project?.title, ...category(o.category)),
       });
     }
@@ -57,47 +58,27 @@ export function buildIndex(data, nowStamp) {
     if (!(start < to && from < end)) continue;
     out.push({ type: 'memo', id: m.id, title: m.title, kind: 'memo', category: m.category, start, end, memo: m, names: names(m.title, ...category(m.category)) });
   }
-  for (const p of data.projects) {
-    if (p.archived) continue;
-    out.push({ type: 'project', id: p.key, title: p.title, kind: 'project', category: p.category, closed: p.status === 'done', names: names(p.title, ...category(p.category)) });
-  }
-  for (const t of data.tasks) {
-    const p = project(t.project);
-    const cat = p ? p.category : t.category;
-    out.push({ type: 'task', id: t.id, title: t.title, kind: 'task', category: cat, closed: t.status === 'done', names: names(t.title, p?.title, ...category(cat)) });
-  }
-  for (const r of data.routines) {
-    if (r.archived) continue;
-    out.push({ type: 'routine', id: r.key, title: r.title, kind: 'routine', category: r.category, closed: r.level === 'rest', names: names(r.title, project(r.project)?.title, ...category(r.category)) });
-  }
   return out;
 }
 
-const KIND_ORDER = { project: 0, task: 1, routine: 2 };
-
-/**
- * What `query` finds in `index` at `nowStamp`: { upcoming, items, past }, or null when nothing is typed. Items rank a
- * title that starts with the query first, then by how many typed words the title itself holds; open before done or
- * resting; then by title.
- */
+/** What `query` finds in `index` at `nowStamp`: { upcoming, past }, or null when nothing is typed. */
 export function search(index, query, nowStamp) {
   const ws = words(query);
   if (!ws.length) return null;
-  const whole = ws.join(' ');
   const found = index.filter((e) => ws.every((w) => e.names.includes(w)));
-  const dated = found.filter((e) => e.start);
   const byStart = (a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : a.end < b.end ? -1 : a.end > b.end ? 1 : a.id < b.id ? -1 : 1);
-  // A title that starts with the query, then the fewer typed words left for the other names to hold.
-  const rank = (e) => {
-    const title = fold(e.title);
-    return title.startsWith(whole) ? 0 : 1 + ws.filter((w) => !title.includes(w)).length;
-  };
-  const items = found.filter((e) => !e.start)
-    .sort((a, b) => rank(a) - rank(b) || Number(!!a.closed) - Number(!!b.closed) || a.title.localeCompare(b.title)
-      || KIND_ORDER[a.type] - KIND_ORDER[b.type] || (a.id < b.id ? -1 : 1));
   return {
-    upcoming: dated.filter((e) => e.end > nowStamp).sort(byStart),
-    items,
-    past: dated.filter((e) => e.end <= nowStamp).sort(byStart).reverse(),
+    upcoming: found.filter((e) => e.end > nowStamp).sort(byStart),
+    past: found.filter((e) => e.end <= nowStamp).sort(byStart).reverse(),
   };
+}
+
+/**
+ * A result's icon, as iOS's row draws MaruneTodayFlowEntry's: the kind on its 카테고리's tile, as Today's list does. A
+ * 할 일 put at a time with + 일정 › 기존 항목 is an 일정 there (iOS's fixedEvent), and a 메모 takes its note.
+ */
+export function resultIcon(entry, color) {
+  if (entry.type === 'memo') return { ...rowIcon({ type: 'event' }, color), icon: 'memo' };
+  if (entry.type === 'event' || (entry.kind === 'task' && entry.source === 'user')) return rowIcon({ type: 'event' }, color);
+  return rowIcon({ type: 'plan', itemKind: entry.kind }, color);
 }

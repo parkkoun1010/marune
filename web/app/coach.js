@@ -1,10 +1,10 @@
 import { button, closeAllSheets, h } from './ui.js';
 
 const stages = [
-  { id: 'usualWeek', title: '일정 계획하기 열기', hint: '여기서 매주 반복할 시간표를 만들어요.',
+  { id: 'usualWeek', title: '평소 시간표 열기', hint: '여기서 매주 반복할 시간표를 만들어요.',
     instruction: '수면이나 수업처럼 먼저 지킬 시간부터 정해 주세요.', next: '보호 일정으로' },
   { id: 'life', title: '보호 일정 등록', hint: '수면, 식사, 수업처럼 지킬 시간을 비워 둬요.',
-    instruction: '보호 일정 추가에서 지킬 시간을 하나 등록해 주세요.', saved: '보호 일정을 저장했어요.', next: '카테고리로' },
+    instruction: '추가 버튼에서 지킬 시간을 하나 등록해 주세요.', saved: '보호 일정을 저장했어요.', next: '카테고리로' },
   { id: 'categories', title: '카테고리 추가', hint: '공부나 운동처럼 일정의 성격에 따라 묶어요.',
     instruction: '카테고리를 추가하고 이름과 색을 골라 주세요.', saved: '카테고리를 저장했어요.', next: '프로젝트로' },
   { id: 'projects', title: '프로젝트 추가', hint: '팀 발표처럼 목표와 마감이 있는 일을 묶어요.',
@@ -12,7 +12,7 @@ const stages = [
   { id: 'routines', title: '루틴 추가', hint: '운동이나 독서처럼 반복할 활동을 적어요.',
     instruction: '한 번에 쓸 시간과 일주일에 할 횟수를 정해 주세요.', saved: '루틴을 저장했어요.', next: '시간표에 배치' },
   { id: 'usualWeek', title: '시간표에 활동 배치', hint: '만들어 둔 프로젝트나 루틴에 시간을 잡아요.',
-    instruction: '시간 칸 추가에서 반복 일정을 적거나 프로젝트나 루틴을 골라 주세요.', next: '안내 마치기' },
+    instruction: '시간 칸 추가에서 프로젝트나 루틴을 골라 주세요.', next: '안내 마치기' },
 ];
 
 const progressKey = (scope) => `marune.app.setupCoach:${scope}`;
@@ -156,8 +156,10 @@ export function showFirstUseCoach({ fresh, resume = null, scope, manage, openDra
     const ownActions = ['life', 'categories'].includes(stages[index].id);
     const selector = ownActions ? 'button' : '[data-coach-target]';
     const footer = body.nextElementSibling;
-    return [...guideBanner.querySelectorAll('button'), ...body.querySelectorAll(selector),
-      ...(footer?.matches('.m-dock') ? footer.querySelectorAll(selector) : [])];
+    // A list whose + is in its toolbar (관리 › 프로젝트, as iOS) offers that + as the step's action.
+    const bar = guideBanner.parentElement.querySelector(':scope > .management-toolbar');
+    return [...guideBanner.querySelectorAll('button'), ...(bar ? bar.querySelectorAll('[data-coach-target]') : []),
+      ...body.querySelectorAll(selector), ...(footer?.matches('.m-dock') ? footer.querySelectorAll(selector) : [])];
   }
 
   function unlockStep() {

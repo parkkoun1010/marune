@@ -211,7 +211,10 @@ input[type='text'], input[type='date'], select, textarea, .select {
 select { appearance: none; -webkit-appearance: none; padding-right: 32px;
   background-image: linear-gradient(45deg, transparent 50%, var(--secondary) 50%), linear-gradient(135deg, var(--secondary) 50%, transparent 50%);
   background-position: calc(100% - 18px) 22px, calc(100% - 13px) 22px; background-size: 5px 5px; background-repeat: no-repeat; }
-input[type='date'] { color-scheme: dark; }
+/* iOS Safari sizes a date input it draws itself (content-box, min-width 104px), so one ran 30px out of a 402px sheet,
+   and centers its date where Chrome and the other fields start at the left. */
+input[type='date'] { color-scheme: dark; appearance: none; -webkit-appearance: none; }
+input[type='date']::-webkit-date-and-time-value { text-align: left; }
 textarea { resize: vertical; min-height: 96px; line-height: 1.5; }
 .time-wheel {
   --wheel-row: 32px;
@@ -254,13 +257,15 @@ textarea { resize: vertical; min-height: 96px; line-height: 1.5; }
   position: relative; width: 100%; max-height: 92dvh; display: flex; flex-direction: column;
   background: var(--surface); border: 1px solid var(--hair); border-radius: 24px 24px 0 0; padding-bottom: var(--safe-b);
   box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.45); animation: rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); outline: none;
+  transition: transform 0.2s ease-out; /* a swipe let go short of closing slides it back (ui.js slide) */
 }
 .sheet--full { height: 100dvh; max-height: none; border-radius: 0; padding-top: var(--safe-t); }
 .sheet__bar { display: flex; align-items: center; gap: 8px; padding: 12px 8px 4px 20px; }
 .sheet__title { flex: 1; font-size: 19px; font-weight: 600; }
 .sheet--full .sheet__title { font-size: 24px; }
 .sheet__body { overflow-y: auto; padding: 8px 20px 28px; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
-.sheet__text { color: var(--secondary); font-size: 16px; }
+/* A question's text keeps its line breaks, as iOS's alert message does. */
+.sheet__text { color: var(--secondary); font-size: 16px; white-space: pre-line; }
 .sheet-wrap.is-leaving { pointer-events: none; }
 .sheet-wrap.is-leaving .sheet { animation: sink 0.18s ease forwards; }
 .sheet-wrap.is-leaving .backdrop { animation: fade 0.18s ease reverse forwards; }
@@ -276,7 +281,11 @@ textarea { resize: vertical; min-height: 96px; line-height: 1.5; }
 .management-toolbar__actions .icon-btn { color: var(--amber); }
 .sheet.sheet--management > .sheet__title { flex: none; margin: 2px var(--pad) 4px; font: 600 clamp(28px, 8vw, 38px)/1.25 var(--serif); }
 .sheet--management > .sheet__body { flex: 1; padding: 4px var(--pad) 28px; }
-.sheet--management > .tabbar { position: static; flex: none; width: 100%; transform: none; border-radius: 0; }
+/* A pushed screen (관리 and what it opens, ui.js openSheet) lies inside the tab, under the bar of tabs, which stays live
+   as iOS's navigation push keeps it (N5). */
+.sheet-wrap--pushed { z-index: 25; }
+.sheet-wrap--pushed > .backdrop { display: none; }
+.sheet-wrap--pushed > .sheet { padding-bottom: calc(var(--tabbar) + var(--safe-b)); }
 .manage-menu__group { margin-bottom: 24px; }
 .manage-menu__group-title { margin: 0 16px 8px; color: var(--secondary); font-size: 15px; font-weight: 400; }
 .manage-menu__rows { border-radius: 24px; background: var(--surface); }
@@ -293,10 +302,6 @@ textarea { resize: vertical; min-height: 96px; line-height: 1.5; }
 .manage-menu__icon svg { color: var(--text); }
 .manage-menu__text { min-width: 0; display: flex; align-items: baseline; gap: clamp(8px, 2vw, 14px); }
 .manage-menu__label { font-size: 17px; flex: none; white-space: nowrap; }
-.manage-menu__description {
-  min-width: 0; color: var(--secondary); font-size: 14px; font-weight: 400; line-height: 1.45;
-  word-break: keep-all; overflow-wrap: anywhere;
-}
 
 /* ---- first-use coach */
 .has-app-coach { overflow: hidden; }
@@ -337,7 +342,7 @@ textarea { resize: vertical; min-height: 96px; line-height: 1.5; }
 .app-coach__copy { margin-top: 6px; color: var(--secondary); font-size: 15px; }
 .app-coach__actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .app-coach__actions .btn { min-height: 44px; }
-.app-coach__screen[data-awaiting-life] ~ :is(.sheet__body, .m-dock) [data-life-add] { box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--lavender); }
+.sheet:has(> .app-coach__screen[data-awaiting-life]) > .management-toolbar [data-life-add] { box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--lavender); }
 
 /* DirectAddFlowView and MaruneVisualFoundation in the iOS app. */
 .sheet.sheet--direct-add {
@@ -347,11 +352,19 @@ textarea { resize: vertical; min-height: 96px; line-height: 1.5; }
   --border: var(--add-border); --lavender: var(--add-lavender); --amber: var(--add-amber);
   max-height: calc(100dvh - max(8px, var(--safe-t))); padding-top: 0; border-radius: 24px 24px 0 0;
   background: linear-gradient(135deg, var(--add-base), var(--add-deep) 50%, var(--add-base)); border-color: var(--add-border);
+  /* It opens 530 high and its grabber takes it to the whole screen (iOS's detents). */
+  height: 530px; transition: height 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.sheet--direct-add::before {
-  content: ''; position: absolute; top: 4px; left: 50%; transform: translateX(-50%);
-  width: 36px; height: 4px; border-radius: 4px; background: var(--add-muted); opacity: 0.5;
+.sheet.sheet--direct-add.is-expanded { height: calc(100dvh - max(8px, var(--safe-t))); }
+.sheet__grabber {
+  position: absolute; z-index: 1; top: 0; left: 50%; transform: translateX(-50%); width: 64px; height: 20px;
+  padding: 0; border: 0; background: none; cursor: grab; touch-action: none;
 }
+.sheet__grabber::before {
+  content: ''; position: absolute; top: 5px; left: 14px; width: 36px; height: 5px; border-radius: 5px;
+  background: var(--add-muted); opacity: 0.5;
+}
+.sheet__grabber:focus-visible { outline: 2px solid var(--add-lavender); outline-offset: -2px; border-radius: 8px; }
 .sheet--direct-add .sheet__bar { display: grid; justify-items: start; gap: 26px; padding: 10px 16px 12px; }
 .sheet--direct-add .sheet__bar > .btn { order: -1; min-height: 44px; margin-inline-start: -6px; padding: 6px 15px; background: var(--add-raised); border: 1px solid var(--add-border); border-radius: 999px; font-size: 17px; font-weight: 400; }
 .sheet--direct-add .sheet__title { font: 600 22px/1.3 var(--sans); }
@@ -380,8 +393,47 @@ textarea { resize: vertical; min-height: 96px; line-height: 1.5; }
 @keyframes rise { from { transform: translateY(40px); opacity: 0; } }
 @keyframes sink { to { transform: translateY(40px); opacity: 0; } }
 @keyframes fade { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .sheet, .backdrop, .sheet-wrap.is-leaving .sheet { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .sheet, .backdrop, .sheet-wrap.is-leaving .sheet { animation: none; } .sheet, .sheet.sheet--direct-add { transition: none; } }
 @media (prefers-reduced-motion: reduce) { .sheet-wrap.is-leaving { visibility: hidden; } }
+
+/* ---- menu (ui.js openMenu), as iOS's: the check before a choice, its symbol after */
+.menu-scrim { position: fixed; inset: 0; z-index: 69; }
+.menu {
+  position: fixed; z-index: 70; min-width: 220px; max-width: calc(100vw - 16px); padding: 6px 0; border-radius: 14px;
+  background: var(--raised); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), inset 0 0 0 1px var(--hair);
+  max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain;
+}
+.menu__item {
+  width: 100%; min-height: 44px; display: grid; grid-template-columns: 22px 1fr auto; align-items: center; gap: 6px;
+  padding: 0 14px 0 10px; border: 0; background: none; color: var(--text); font: inherit; font-size: 17px; text-align: left; cursor: pointer;
+}
+.menu__item:hover, .menu__item:focus-visible { background: rgba(242, 240, 252, 0.08); outline: none; }
+.menu__item:disabled { color: var(--secondary); opacity: 0.55; cursor: default; background: none; }
+.menu__item--danger { color: var(--danger); }
+.menu__item svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.menu__check svg { stroke-width: 2.4; }
+.menu__line { height: 1px; margin: 6px 0; background: var(--hair); }
+/* ui.js openDatePicker, as iOS's graphical date picker in a popover: Sunday first, today in amber, the picked day circled. */
+.datepick {
+  position: fixed; z-index: 70; width: min(352px, calc(100vw - 16px)); padding: 12px 12px 10px; border-radius: 14px;
+  background: var(--raised); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), inset 0 0 0 1px var(--hair);
+}
+.datepick__head { display: flex; align-items: center; justify-content: space-between; padding: 0 0 6px 6px; }
+.datepick__title { margin: 0; font-size: 17px; font-weight: 600; }
+.datepick__nav { display: flex; }
+.datepick__nav .icon-btn { width: 40px; height: 40px; color: var(--amber); }
+.datepick__week, .datepick__days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.datepick__week span { padding: 4px 0; text-align: center; color: var(--secondary); font-size: 13px; font-weight: 600; }
+.datepick__day {
+  height: 44px; display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--text);
+  font: 400 19px/1 var(--sans); font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.datepick__day > span { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; }
+.datepick__day.is-today { color: var(--amber); }
+.datepick__day[aria-pressed='true'] { color: var(--amber); font-weight: 600; }
+.datepick__day[aria-pressed='true'] > span { background: rgba(255, 179, 76, 0.16); }
+.datepick__day.is-today[aria-pressed='true'] { color: var(--midnight); }
+.datepick__day.is-today[aria-pressed='true'] > span { background: var(--amber); }
 
 /* ---- toast */
 .toast {
@@ -393,6 +445,15 @@ textarea { resize: vertical; min-height: 96px; line-height: 1.5; }
 }
 .toast .btn { flex: none; min-height: 44px; padding: 4px 6px; font-size: inherit; white-space: nowrap; pointer-events: auto; }
 .has-sheet .toast .btn { pointer-events: none; }
+/* iOS's notice bar at the bottom of the calendar (CalendarGridNoticeBar): over the tab bar, 14px in from each side. */
+.toast.toast--notice {
+  top: auto; bottom: calc(var(--tabbar) + var(--safe-b) + 10px); left: 14px; right: 14px; transform: none; margin-inline: auto;
+  width: auto; max-width: 492px; min-height: 0; gap: 12px; padding: 12px 16px; border-radius: 14px;
+  box-shadow: inset 0 0 0 1px var(--border); font-size: 13px; line-height: 18px;
+}
+.toast--notice:has(.btn) { padding-block: 2px; }
+.toast--notice > span { flex: 1 1 auto; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.toast--notice .btn { min-height: 44px; padding: 0; color: var(--amber); font-weight: 600; }
 
 /* ---- first run */
 .start-host { min-height: 100dvh; display: grid; align-items: start; justify-items: center; padding: calc(var(--safe-t) + 20px) 20px calc(var(--safe-b) + 24px); }
@@ -425,8 +486,6 @@ textarea { resize: vertical; min-height: 96px; line-height: 1.5; }
 .grid__heads { display: grid; grid-template-columns: var(--rail) repeat(var(--cols), 1fr); position: sticky; top: calc(var(--bar) + var(--safe-t)); z-index: 6; background: rgba(5, 8, 26, 0.92); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); padding: 6px 0 8px; }
 .grid__head { display: grid; justify-items: center; gap: 0; border: 0; background: none; color: var(--secondary); padding: 2px 0; font: inherit; }
 .grid__head-day { font-size: 13px; }
-.grid__head-sub { font-size: 17px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; }
-.grid__head.is-today .grid__head-sub { color: var(--amber); }
 .grid__head.is-picked .grid__head-sub { background: var(--amber); color: var(--midnight); }
 .grid__body {
   position: relative; display: grid; grid-template-columns: var(--rail) repeat(var(--cols), 1fr);
@@ -435,10 +494,7 @@ textarea { resize: vertical; min-height: 96px; line-height: 1.5; }
 }
 .grid__rail { position: relative; font-size: 12px; color: var(--secondary); font-variant-numeric: tabular-nums; }
 .grid__rail span { position: absolute; right: 8px; transform: translateY(-50%); line-height: 1; }
-.grid__rail .grid__time-now { color: var(--amber); }
 .grid__col { position: relative; border-left: 1px solid rgba(48, 51, 87, 0.35); cursor: copy; }
-.grid__now { position: absolute; left: calc(var(--rail) - 3px); right: 0; height: 2px; background: var(--amber); z-index: 8; pointer-events: none; }
-.grid__now::before { content: ''; position: absolute; left: -3px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--amber); }
 
 .blk {
   position: absolute; left: 3px; right: 3px; border-radius: 8px; overflow: hidden; padding: 3px 7px; border: 0; background: none;
@@ -451,9 +507,8 @@ button.blk { cursor: pointer; }
 .blk--thin { padding-top: 0; padding-bottom: 0; justify-content: center; }
 .blk--thin .blk__t { font-size: 11px; line-height: 1; }
 .blk--routine, .blk--project { background: var(--fill); z-index: 3; }
-.blk--applied { background: var(--fill); box-shadow: inset 0 0 0 2px var(--lavender); z-index: 3; }
-.blk--done::after { content: ''; position: absolute; right: 7px; top: 7px; width: 5px; height: 10px; border: solid var(--text); border-width: 0 2px 2px 0; transform: rotate(45deg); }
-.blk--missed { background: rgba(107, 115, 150, 0.35); color: var(--secondary); z-index: 3; }
+/* Today's record mark at a block's top right (grid.js placeBlocks, reflect/mark.js). */
+.blk-mark { position: absolute; right: 3px; z-index: 6; display: flex; }
 .blk--life { overflow: clip; background: color-mix(in srgb, var(--line, var(--slate)) 18%, transparent); color: var(--secondary); z-index: 1; }
 .blk--life .blk__t { font-weight: 400; }
 .blk__life-label { position: sticky; top: calc(var(--grid-header-height, 0px) + 2px); display: flex; align-items: center; gap: 5px; }
@@ -462,15 +517,160 @@ button.blk { cursor: pointer; }
 .blk--rest { background: rgba(97, 209, 168, 0.07); box-shadow: inset 0 0 0 1px rgba(97, 209, 168, 0.4); color: #a9e6cf; z-index: 1; }
 .blk--buffer { background: repeating-linear-gradient(135deg, rgba(242, 240, 252, 0.05) 0 6px, transparent 6px 12px); color: var(--secondary); z-index: 1; }
 .blk--free .blk__t, .blk--rest .blk__t, .blk--buffer .blk__t { font-weight: 400; }
-.blk--event { background: var(--fill, #262d48); box-shadow: inset 0 0 0 1px var(--line, var(--slate)); z-index: 4; }
-.blk--ghost { left: auto; width: 42%; right: 3px; background: rgba(5, 8, 26, 0.55); box-shadow: inset 0 0 0 1.5px var(--line); color: var(--secondary); z-index: 5; border-radius: 8px; }
-.blk--ghost .blk__t { text-decoration: line-through; text-decoration-thickness: 1px; font-weight: 400; }
-.blk.is-dragging { z-index: 20; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55), inset 0 0 0 2px var(--amber); opacity: 0.95; touch-action: none; }
-.blk.is-dragging::before { content: attr(data-time); position: absolute; right: 6px; bottom: 4px; font-size: 13px; font-weight: 600; color: var(--amber); font-variant-numeric: tabular-nums; }
-.blk[data-drag] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .grid--week .blk { left: 2px; right: 2px; padding: 2px 4px; font-size: 12px; }
 .grid--week .blk__d { display: none; }
-.grid--week .blk--ghost { left: 2px; width: auto; background: transparent; }
+
+/* ---- Today's 일 and 주 (grid.js dayTimeline, weekTimeline), as iOS's DayTimelinePagerView and WeekCalendarView.
+   Every height follows --hour, so a pinch only sets --zoom. */
+.tl { position: relative; touch-action: pan-x pan-y; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+/* The page ends where the hours do, 8px over the tab bar (plan.js), so it does not scroll under them. */
+.view:has(> .calendar-timeline > .tl) { padding-bottom: calc(var(--tabbar) + var(--safe-b) + 8px); }
+.tl--day { --hour: calc(64px * var(--zoom, 1)); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
+.tl__body { position: relative; display: flex; height: calc(var(--hour) * 24); }
+.tl__rail {
+  position: relative; flex: none; width: 54px; z-index: 1; background: rgba(5, 8, 26, 0.35);
+  color: var(--secondary); font: 400 11px/13px var(--sans); font-variant-numeric: tabular-nums;
+}
+.tl__hour { position: absolute; right: 0; white-space: nowrap; }
+.tl__hour--now { right: 4px; color: var(--amber); font-weight: 700; }
+.tl__pages {
+  flex: 1 1 auto; min-width: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain; scrollbar-width: none; touch-action: pan-x pan-y;
+}
+.tl__pages::-webkit-scrollbar { display: none; }
+.tl .grid__col { position: relative; border: 0; cursor: default; }
+/* A page's hour lines stop 8px short of its right edge, as its blocks do (DayCalendarMetrics.trailingContentInset). */
+.tl__page {
+  flex: 0 0 100%; height: 100%; scroll-snap-align: start; scroll-snap-stop: always;
+  background: linear-gradient(color-mix(in srgb, var(--border) 70%, transparent) 0.5px, transparent 0.5px) 0 0 / calc(100% - 8px) var(--hour) repeat-y;
+}
+.tl__empty {
+  position: absolute; left: 0; right: 0; top: calc(var(--hour) * 8); margin: 0; text-align: center;
+  color: var(--secondary); font-size: 16px; pointer-events: none;
+}
+.tl__now { position: absolute; left: 0; right: 0; height: 7px; z-index: 7; pointer-events: none; }
+.tl__now::before { content: ''; position: absolute; left: 0; top: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); }
+.tl__now::after { content: ''; position: absolute; left: 7px; right: 0; top: 3px; height: 1px; background: var(--amber); }
+
+.tl--week { --hour: calc(56px * var(--zoom, 1)); display: flex; overflow: hidden; }
+.tl-week__side { flex: none; width: 46px; display: flex; flex-direction: column; z-index: 1; }
+.tl-week__memo-label {
+  flex: none; height: 116px; display: flex; align-items: flex-end; justify-content: center; transform: translateY(-8px);
+  color: var(--secondary); font-size: 11px; line-height: 13px;
+}
+.tl-week__line { flex: none; height: 1px; background: color-mix(in srgb, var(--border) 45%, transparent); }
+.tl-week__rail { flex: 1 1 auto; min-height: 0; width: 46px; overflow: hidden; }
+.tl__rail-in { position: absolute; top: 0; left: 0; right: 0; height: calc(var(--hour) * 24); }
+.tl-week__strip {
+  flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain; touch-action: pan-x pan-y;
+}
+.tl-week__track { display: flex; flex-direction: column; height: 100%; }
+.tl-week__head { position: relative; flex: none; display: flex; height: 116px; }
+.tl-week__day {
+  flex: none; width: 156px; height: 116px; padding: 4px; display: flex; flex-direction: column; gap: 5px;
+  box-shadow: inset -1px 0 color-mix(in srgb, var(--border) 45%, transparent); scroll-snap-align: start;
+}
+.tl-week__date {
+  flex: none; height: 28px; border: 0; border-radius: 14px; background: none; color: var(--text);
+  font: 500 15px/1 var(--sans); font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.tl-week__date.is-selected { color: var(--amber); font-weight: 700; background: rgba(255, 179, 76, 0.12); }
+.tl-week__lane { flex: none; height: 57px; }
+/* The 메모 bars lie over every day's lane as one layer, since a bar runs across days (WeekMemoBarLayer). */
+.tl--week .tl-week__memos { position: absolute; top: 37px; left: 0; right: 0; margin: 0; min-height: 0; pointer-events: none; }
+.tl--week .tl-week__memos .memo-bar { pointer-events: auto; }
+.tl-week__hours { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; touch-action: pan-x pan-y; }
+.tl-week__cols { position: relative; display: flex; height: calc(var(--hour) * 24); }
+.tl-week__col {
+  flex: none; width: 156px; height: 100%; box-shadow: inset -1px 0 color-mix(in srgb, var(--border) 45%, transparent);
+  background: linear-gradient(color-mix(in srgb, var(--border) 70%, transparent) 0.5px, transparent 0.5px) 0 0 / 100% var(--hour) repeat-y;
+}
+
+/* A block as iOS's ScheduleBlockCard: its fill already laid over the canvas (core/look.js), a 1px border for the
+   kinds that have one, the title over its time, and a block not done at 0.62. */
+.blk.tl-blk { right: auto; padding: 0; gap: 0; border-radius: 7px; background: var(--fill); color: var(--text); z-index: 3; }
+.tl-blk.has-line { box-shadow: inset 0 0 0 1px var(--line); }
+.tl-blk.is-dim.has-line { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 62%, var(--midnight)); }
+.tl-blk.is-ink { color: var(--midnight); }
+/* A one-line block too short for its line loses equal parts of its top and bottom; one that fits sits at the top. */
+.tl-blk.is-compact { justify-content: center; }
+.tl-blk.is-compact::after { content: ''; flex: 1 1 0; }
+.tl-blk__in { flex: none; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 5px 7px; }
+.tl-blk.is-compact .tl-blk__in { gap: 1px; padding: 3px 5px; }
+.tl-blk.is-dim .tl-blk__in { opacity: 0.62; }
+.tl-blk__row { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
+.tl-blk.has-mark .tl-blk__row { padding-right: 30px; }
+.tl-blk__t {
+  flex: 1 1 auto; min-width: 0; font: 600 12px/15px var(--sans); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.tl-blk.is-compact .tl-blk__t { font-size: 11px; line-height: 13px; -webkit-line-clamp: 1; }
+.tl-blk__t svg, .tl-band svg {
+  display: inline-block; margin-right: 3px; vertical-align: -1px;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+.tl-blk__status { flex: none; display: flex; padding-top: 2px; }
+.tl-blk__status svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tl-blk__time { font: 400 11px/13px var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl .blk-mark { right: auto; justify-content: flex-end; pointer-events: none; }
+.tl .blk-mark > * { pointer-events: auto; }
+/* A 보호 일정 band under the blocks (ScheduleCalendarRecurringBand): quiet text on a soft fill, at its top; only 일's opens. */
+.tl-band {
+  position: absolute; z-index: 1; display: flex; align-items: flex-start; margin: 0; border: 0; border-radius: 9px; padding: 3px 7px;
+  background: var(--fill); color: var(--secondary); font: 400 11px/13px var(--sans); text-align: left; overflow: hidden;
+}
+.tl-band__t { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button.tl-band { cursor: pointer; }
+div.tl-band { pointer-events: none; }
+
+/* What a long press holds on 일 and 주 (grid.js), as iOS's CalendarGridEditingLayer: over the blocks, beside 일's rail
+   (so a lifted block stays put as the days turn under it) and across 주's columns. */
+/* Clipped at midnight above and below: a handle out past the hours would make them scroll further, as iOS's do not. */
+.tl-edit { position: absolute; top: 0; bottom: 0; left: 0; right: 0; z-index: 8; pointer-events: none; overflow: visible clip; }
+.tl--day .tl-edit { left: 54px; }
+.tl-edit__new, .tl-edit__lift { position: absolute; }
+.tl-edit__new, .tl-edit__card {
+  display: flex; flex-direction: column; gap: 2px; padding: 5px 7px; border-radius: 7px; overflow: hidden;
+}
+.tl-edit__new { background: var(--amber); color: var(--midnight); }
+/* The lifted block: its own fill on midnight (ScheduleBlockOpaqueBase), an amber 2px border, and a shadow; taller than
+   it, its two lines center. */
+.tl-edit__lift { pointer-events: auto; touch-action: none; cursor: grab; }
+.tl-edit__card {
+  position: absolute; inset: 0; justify-content: center; background: linear-gradient(var(--fill), var(--fill)) var(--midnight); color: var(--text);
+  box-shadow: inset 0 0 0 2px var(--amber), 0 3px 16px rgba(0, 0, 0, 0.5);
+}
+.tl-edit__card::after { content: ''; flex: 1 1 0; }
+.tl-edit__card.is-ink { color: var(--midnight); }
+.tl-edit__t { flex: none; font: 600 12px/15px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-edit__t svg {
+  display: inline-block; margin-right: 3px; vertical-align: -1px;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
+.tl-edit__time { flex: none; font: 400 11px/13px var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
+/* 시작 시각 on the top edge 34px from the right, 종료 시각 on the bottom edge 34px from the left: 13px dots, 44px to touch. */
+.tl-edit__handle { position: absolute; width: 44px; height: 44px; display: grid; place-items: center; cursor: ns-resize; }
+.tl-edit__handle::before {
+  content: ''; width: 13px; height: 13px; box-sizing: border-box; border-radius: 50%; background: var(--midnight); border: 2px solid var(--amber);
+}
+.tl-edit__handle--start { top: -22px; right: 12px; }
+.tl-edit__handle--end { bottom: -22px; left: 12px; }
+.tl-edit__menu {
+  position: absolute; display: flex; align-items: center; pointer-events: auto; white-space: nowrap;
+  border-radius: 22px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--border);
+}
+.tl-edit__menu button {
+  height: 44px; padding: 0 18px; border: 0; background: none; color: var(--text); font: 600 13px/1 var(--sans); cursor: pointer;
+}
+.tl-edit__menu .is-danger { color: var(--danger); }
+.tl-edit__line { flex: none; width: 1px; height: 22px; background: var(--border); }
+/* The block a lifted one stands for: hidden where it was, faint while it is dragged away. */
+.tl-blk.is-under { opacity: 0; }
+.tl-blk.is-away { opacity: 0.35; }
+/* The minute a drag is at, on the rail (CalendarGridMinuteMark). */
+.tl__mark { position: absolute; right: 8px; color: var(--amber); font-weight: 700; white-space: nowrap; }
+.tl-week__rail .tl__mark { right: 4px; }
 
 @media (max-width: 560px) {
   .grid--week .blk__life-label svg { display: none; }
@@ -483,6 +683,7 @@ button.blk { cursor: pointer; }
   .sheet { width: min(560px, 92vw); border-radius: 24px; max-height: 86vh; }
   .sheet--full { width: min(760px, 94vw); height: 88vh; border-radius: 24px; padding-top: 0; }
   .sheet.sheet--direct-add { width: min(460px, 92vw); height: auto; max-height: 90dvh; border-radius: 24px; }
+  .sheet__grabber { display: none; }
   .sheet--management > .sheet__body { width: min(100%, 810px); align-self: center; }
   .tabbar { left: 50%; right: auto; transform: translateX(-50%); width: min(520px, 100vw); border: 1px solid var(--hair); border-bottom: 0; border-radius: 20px 20px 0 0; }
 }

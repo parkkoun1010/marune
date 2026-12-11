@@ -2,7 +2,7 @@
 // to periods with something in them (RF-01). Run from web/: node --test tests/reflect-periods.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { label, periodOf, previousWith, shift, span } from '../app/reflect/logic/period.js';
+import { arrowNames, label, nextWith, periodOf, periodText, previousWith, shift, span } from '../app/reflect/logic/period.js';
 
 test('a week runs Monday to Monday, and the calendar units by the calendar', () => {
   assert.deepEqual(periodOf('week', '2026-12-06'), { unit: 'week', start: '2026-11-30', end: '2026-12-07' }); // a Sunday
@@ -53,4 +53,37 @@ test('‹ goes to the nearest earlier period that something reaches, and nowhere
   assert.equal(previousWith(periodOf('week', '2026-11-02'), spans), null);
   assert.equal(previousWith(periodOf('month', '2026-12-09'), spans).start, '2026-11-01');
   assert.equal(previousWith(periodOf('month', '2026-11-09'), spans), null);
+});
+
+test('R5: the period that holds now says so in the same line, after a middle dot', () => {
+  const now = '2026-12-09T16:00';
+  assert.equal(periodText(periodOf('week', '2026-12-09'), now), '12월 7일–9일 · 진행 중');
+  assert.equal(periodText(periodOf('month', '2026-12-09'), now), '2026년 12월 · 진행 중');
+  assert.equal(periodText(periodOf('week', '2026-12-01'), now), '11월 30일–12월 6일');
+  assert.equal(periodText(periodOf('year', '2025-03-01'), now), '2025년');
+});
+
+test('R6: the arrows step by 주, 달, 분기, 반기, and 해', () => {
+  assert.deepEqual(arrowNames('week'), ['이전 주', '다음 주']);
+  assert.deepEqual(arrowNames('month'), ['이전 달', '다음 달']);
+  assert.deepEqual(arrowNames('quarter'), ['이전 분기', '다음 분기']);
+  assert.deepEqual(arrowNames('half'), ['이전 반기', '다음 반기']);
+  assert.deepEqual(arrowNames('year'), ['이전 해', '다음 해']);
+});
+
+test('R8: › goes to the nearest later period something reaches, else straight to the one that holds now', () => {
+  const now = '2026-12-09T16:00';
+  const spans = [
+    { start: '2026-11-03T09:00', end: '2026-11-03T10:00' },
+    { start: '2026-11-23T23:00', end: '2026-11-24T00:00' },
+    { start: '2026-12-08T09:00', end: '2026-12-08T10:00' }, // this week: never a step of its own
+  ];
+  assert.equal(nextWith(periodOf('week', '2026-11-02'), spans, now).start, '2026-11-23');
+  assert.equal(nextWith(periodOf('week', '2026-11-23'), spans, now).start, '2026-12-07'); // nothing between: now
+  assert.equal(nextWith(periodOf('week', '2026-10-05'), spans, now).start, '2026-11-02'); // empty weeks are skipped
+  assert.equal(nextWith(periodOf('month', '2026-10-01'), spans, now).start, '2026-11-01');
+  assert.equal(nextWith(periodOf('month', '2026-11-01'), spans, now).start, '2026-12-01');
+  // A span that runs on past the shown period reaches the next one.
+  const long = [{ start: '2026-11-08T22:00', end: '2026-11-09T02:00' }];
+  assert.equal(nextWith(periodOf('week', '2026-11-02'), long, now).start, '2026-11-09');
 });

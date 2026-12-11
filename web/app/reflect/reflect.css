@@ -5,86 +5,78 @@
 .today-layout { display: grid; gap: 22px; align-items: start; }
 .today-timeline { min-width: 0; }
 .today-timeline__title { margin: 0 2px 8px; font-size: 18px; font-weight: 600; }
-.today-timeline__empty { border: 1px dashed var(--border); border-radius: 16px; }
+/* A day with nothing to list, as iOS's MaruneSurface. */
+.today-empty {
+  padding: 16px; border: 1px solid color-mix(in srgb, var(--border) 75%, transparent); border-radius: 22px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent); color: var(--secondary);
+}
 @media (min-width: 900px) {
   .today-layout--split { grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr); gap: 24px; }
 }
 
-/* ---- Today: now or next */
-.now {
-  display: flex; width: 100%; padding: 16px 18px; border: 1px solid var(--border); border-radius: 16px;
-  background: var(--surface); color: inherit; text-align: left; cursor: pointer;
-}
-.now:hover { background: var(--raised); }
-.now__body { display: grid; gap: 2px; min-width: 0; }
-.now__label { display: flex; align-items: center; gap: 6px; margin-bottom: 7px; font-size: 13px; color: var(--secondary); }
-.now__dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
-.now__title { font-size: 22px; font-weight: 600; line-height: 1.35; }
-.now__time { color: var(--secondary); font-size: 15px; font-variant-numeric: tabular-nums; }
-.now__left { color: var(--amber); font-size: 15px; font-weight: 600; margin-top: 4px; }
-.now__also { color: var(--secondary); font-size: 15px; margin-top: 6px; }
-
-.waiting {
-  display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 54px; margin-top: 12px;
-  padding: 12px 16px; border: 0; border-radius: 16px; background: var(--surface); color: var(--text); font-size: 17px; cursor: pointer;
-}
-.waiting__go { color: var(--secondary); font-size: 20px; }
-
-.today-memos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.today-memos { display: flex; flex-wrap: wrap; gap: 8px; }
 .today-memo {
   min-height: 40px; padding: 8px 14px; border: 0; border-radius: 12px; font-size: 15px; cursor: pointer; color: var(--text);
   background: var(--raised); background: color-mix(in srgb, var(--memo) 34%, var(--midnight));
 }
 
-/* ---- Today: the day */
-.flow { margin-top: 18px; padding: 4px 8px 4px 14px; border: 1px solid var(--hair); border-radius: 16px; background: var(--surface); }
-.today-timeline .flow { margin-top: 0; }
-.flow--plain { margin-top: 0; padding: 2px 4px 2px 14px; }
-.flow__row { display: flex; align-items: center; gap: 12px; min-height: 64px; }
-.flow__row + .flow__row, .flow__change + .flow__row { border-top: 1px solid var(--hair); }
-.flow__row--life { min-height: 46px; }
-.flow__row--life .flow__body { display: flex; justify-content: space-between; gap: 12px; padding-right: 12px; }
-.flow__row--life .flow__title, .flow__row--life .flow__time { color: var(--secondary); font-size: 15px; }
-.flow__bar { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+/* ---- Today: the day, as iOS's flow: each row's icon on one line, its time over its title, what is left at its end */
+.flow { position: relative; }
+/* The line the icons sit on, from the first icon's middle to the last one's. */
+.flow::before { content: ''; position: absolute; left: 17px; top: 27px; bottom: 27px; width: 2px; background: var(--border); }
+.flow__row { position: relative; display: flex; align-items: center; gap: 12px; padding: 9px 0; }
 .flow__body {
-  flex: 1; min-width: 0; display: grid; gap: 2px; padding: 10px 0; border: 0; background: none; color: inherit; text-align: left;
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 0; border: 0; background: none;
+  color: inherit; text-align: left; cursor: pointer;
 }
-button.flow__body { cursor: pointer; }
-.flow__title { font-size: 17px; line-height: 1.4; }
+.flow__icon { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 50%; }
+.flow__icon svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.is-running .flow__icon { outline: 2px solid var(--amber); outline-offset: 2px; }
+.flow__text { min-width: 0; display: grid; gap: 2px; }
 .flow__time { color: var(--secondary); font-size: 15px; font-variant-numeric: tabular-nums; }
-.flow__left { color: var(--amber); font-weight: 600; margin-left: 10px; }
-.flow__row--pushed .flow__title { color: var(--secondary); }
-.flow__row--pushed .flow__bar { background: none; box-shadow: inset 0 0 0 1.5px var(--border); }
-.flow__why { display: block; color: var(--amber); }
 .is-running .flow__time { color: var(--amber); }
-.flow__gap { color: var(--secondary); font-size: 15px; padding: 8px 0 8px 16px; border-top: 1px solid var(--hair); }
+.flow__title { font-size: 17px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.flow__end { flex: none; color: var(--amber); font-size: 13px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.flow__gap { position: relative; padding: 6px 0 6px 48px; color: var(--secondary); opacity: 0.8; font-size: 13px; }
 .flow__change {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 0 10px 16px;
+  position: relative; display: flex; align-items: center; justify-content: flex-start; gap: 8px; padding: 0 0 9px 48px;
   color: var(--amber); font-size: 15px;
 }
-.flow__now { display: flex; align-items: center; gap: 8px; padding: 6px 0; color: var(--amber); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.flow__now-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--amber); margin-left: -4px; flex: none; }
+.flow__now { position: relative; display: flex; align-items: center; padding: 4px 0; color: var(--amber); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.flow__now-dot { width: 9px; height: 9px; margin: 0 13.5px; border-radius: 50%; background: var(--amber); flex: none; }
+.flow__now-dot + span { padding: 0 8px; }
 .flow__now-line { flex: 1; height: 1px; background: var(--amber); opacity: 0.7; }
 
-/* The record at a row's end: a circle to tap, or what was recorded. Never color alone: each has its word. */
-.circle {
-  width: 44px; height: 44px; flex: none; border: 0; border-radius: 50%; background: none; cursor: pointer; display: grid; place-items: center;
+/* Pulling the list down (today.js startPullToRead): a spinner under the bar that follows the pull. The browser's own
+   pull to reload is off while the list shows. */
+html:has(#view > .today-layout), html:has(#view > .plan-title) { overscroll-behavior-y: contain; }
+.pull { position: fixed; z-index: 15; left: 50%; top: calc(var(--bar) + var(--safe-t) + var(--pull, 0) * 0.5px); transform: translateX(-50%); pointer-events: none; }
+.pull__spin {
+  display: block; width: 22px; height: 22px; border-radius: 50%; border: 2px solid rgba(158, 158, 194, 0.3);
+  border-top-color: var(--secondary); transform: rotate(calc(var(--pull, 0) * 4deg));
 }
-.circle::before { content: ''; width: 26px; height: 26px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--secondary); }
-.circle:active::before { background: rgba(97, 209, 168, 0.25); }
-.circle--later { cursor: default; }
-.circle--later::before { opacity: 0.3; }
-.mark {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px; margin-right: 4px; border: 0; border-radius: 18px;
-  font-size: 15px; font-weight: 600; white-space: nowrap; cursor: pointer; font-variant-numeric: tabular-nums;
+.pull.is-ready .pull__spin { border-top-color: var(--amber); }
+.pull.is-reading .pull__spin { animation: spin 0.8s linear infinite; }
+
+/* The record mark (mark.js), as iOS's: its symbol at a row's end, and on a dark disc at a block's top right in 일's
+   grid, where 기록 없음 is drawn light to read on any 카테고리 color. The symbol tells the record; its name is in the label. */
+.rec {
+  width: 44px; height: 44px; flex: none; display: grid; place-items: center; padding: 0; border: 0; background: none;
+  color: var(--secondary); cursor: pointer; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation;
 }
-.mark svg { fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
-.mark__dot { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
-.mark--done { background: rgba(97, 209, 168, 0.14); color: var(--success); }
-.mark--partial { background: rgba(255, 178, 76, 0.14); color: var(--amber); }
-.mark--partial .mark__dot { background: linear-gradient(90deg, currentColor 50%, transparent 50%); box-shadow: inset 0 0 0 1.5px currentColor; }
-.mark--missed { background: rgba(107, 115, 150, 0.26); color: #c4c6de; }
-.mark--missed .mark__dot { background: none; box-shadow: inset 0 0 0 1.5px currentColor; }
+.rec svg { display: block; }
+.rec--later { opacity: 0.35; cursor: default; }
+.rec--done { color: var(--success); }
+.rec--partial { color: var(--amber); }
+.rec--missed { color: #6b7396; }
+.rec--grid { width: 36px; color: var(--text); }
+.rec--grid svg { border-radius: 50%; background: rgba(5, 8, 26, 0.75); box-shadow: 0 0 0 1px rgba(5, 8, 26, 0.75); }
+.rec--grid.rec--done { color: var(--success); }
+.rec--grid.rec--partial { color: var(--amber); }
+.rec--grid.rec--missed { color: #6b7396; }
+.rec__spin { width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(163, 122, 255, 0.3); border-top-color: var(--lavender); animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.actions--pair { grid-template-columns: 1fr 1fr; }
 
 .record__when { margin-bottom: 16px; font-variant-numeric: tabular-nums; }
 
@@ -110,64 +102,137 @@ button.result { cursor: pointer; }
 .state--partial { color: var(--amber); }
 .state--ongoing { color: var(--lavender); }
 
-/* ---- Reflect: the period */
-.period { display: grid; gap: 10px; margin-top: 4px; }
-.period__step { display: flex; align-items: center; justify-content: space-between; }
-.period__label { font-size: 17px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
-.period__now { color: var(--amber); font-size: 15px; font-weight: 500; margin-left: 8px; }
+/* ---- Reflect (MaruneReflectView): the period, the cards, and the screens pushed from them */
+.reflect { display: grid; gap: 14px; }
+.reflect > .reflect-title { margin: 2px 0 0; }
+/* Pulling Reflect down reads it again (today.js startPullToRead), so the browser's own pull to reload is off. */
+html:has(#view > .reflect) { overscroll-behavior-y: contain; }
 
-.card { padding: 14px 0; }
-.card-empty { padding: 18px 0; color: var(--secondary); }
-.card-note { padding: 0 0 12px; }
-.group > .card-note { padding: 8px 2px 0; }
-
-/* 카테고리별 시간 */
-.share { display: grid; gap: 6px; margin-bottom: 14px; }
-.share__head { display: flex; justify-content: space-between; color: var(--secondary); font-size: 15px; }
-.share__total { color: var(--text); font-variant-numeric: tabular-nums; }
-.share__track { height: 14px; border-radius: 7px; background: #262949; overflow: hidden; }
-.share__fill { display: flex; gap: 2px; height: 100%; }
-.share__part { height: 100%; min-width: 3px; flex-basis: 0; }
-.shares { display: grid; margin-top: 4px; }
-.shares__row {
-  display: grid; grid-template-columns: 1fr repeat(var(--cols), 58px); align-items: center; min-height: 42px; font-size: 15px;
+/* The unit over a capsule with ‹, the period, and › (R3–R8). */
+.rf-period { display: grid; gap: 10px; }
+.rf-stepper {
+  display: flex; align-items: center; gap: 4px; min-height: 52px; padding: 0 4px; border: 1px solid var(--border);
+  border-radius: 999px; background: var(--surface);
 }
-.shares__row + .shares__row { border-top: 1px solid var(--hair); }
-.shares__row--head { min-height: 32px; color: var(--secondary); }
-.shares__row--head span, .shares__pct { text-align: right; font-variant-numeric: tabular-nums; }
-.shares__name { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 17px; }
-.shares__row.is-empty { color: var(--secondary); }
-.swatch { width: 12px; height: 12px; border-radius: 4px; flex: none; }
+.rf-stepper .icon-btn { width: 44px; height: 44px; flex: none; border: 0; background: none; color: var(--text); }
+.rf-stepper .icon-btn:disabled { opacity: 0.3; }
+.rf-stepper__label { flex: 1; min-width: 0; text-align: center; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
-/* How blocks ended: 완료 filled, 일부 striped, 못 함 gray, 기록 없음 a dashed outline. */
-.outcome { display: flex; gap: 2px; height: 12px; margin: 4px 0 14px; border-radius: 6px; overflow: hidden; }
-.outcome--thin { height: 6px; margin: 8px 0 6px; border-radius: 3px; }
-.outcome__part { flex-basis: 0; min-width: 3px; height: 100%; }
-.outcome__part--done { background: var(--success); }
-.outcome__part--partial { background: repeating-linear-gradient(135deg, var(--amber) 0 4px, rgba(255, 178, 76, 0.42) 4px 8px); }
-.outcome__part--missed { background: var(--not-done); }
-.outcome__part--unknown { background: none; border: 1.5px dashed var(--secondary); border-radius: 3px; }
-.outcome__part--ongoing { background: var(--lavender); }
-.outcome__part--scheduled { background: var(--border); }
-.legend { display: flex; flex-wrap: wrap; gap: 8px 16px; }
-.legend__item { display: inline-flex; align-items: center; gap: 6px; color: var(--secondary); font-size: 15px; }
-.legend__item strong { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
-.legend__mark { width: 12px; height: 12px; border-radius: 3px; }
+/* A card, as iOS's MaruneSurface, with its title inside. */
+.rf-card {
+  display: grid; gap: 14px; min-width: 0; padding: 16px; border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-radius: 22px; background: color-mix(in srgb, var(--surface) 92%, transparent);
+}
+/* ReviewView's sections (돌아보기). */
+.rf-card--look { gap: 10px; border-radius: 18px; }
+.rf-card__title { font-size: 20px; font-weight: 700; }
+.rf-card > .btn { justify-self: start; }
+.rf-foot { color: var(--secondary); font-size: 13px; }
+.rf-empty { color: var(--secondary); }
 
-/* 항목별 and 예상 시간 고치기 */
-.items { padding: 4px 0; }
-.item, .calib { padding: 14px 0; }
-.item + .item, .calib + .calib { border-top: 1px solid var(--hair); }
-.item__head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.item__title { font-size: 17px; }
-.item__amount { color: var(--secondary); font-size: 15px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.item__figures { color: var(--secondary); font-size: 15px; margin-top: 2px; }
-.dots { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 6px; }
-.dot { width: 14px; height: 14px; border-radius: 50%; }
-.dot.outcome__part--unknown { border-radius: 50%; }
-.calib { display: grid; gap: 4px; }
-.calib .btn { justify-self: start; margin-top: 8px; }
-.calib__reason { color: var(--secondary); font-size: 15px; }
+/* 카테고리별 시간: each bar full by its own total (R12); an empty one is a bare capsule. */
+.rf-bars { display: grid; gap: 10px; }
+.rf-bar { display: grid; grid-template-columns: 42px minmax(0, 1fr) 92px; align-items: center; gap: 8px; }
+.rf-bar__name { color: var(--secondary); font-size: 15px; }
+.rf-bar__track { display: flex; gap: 2px; height: 14px; border-radius: 7px; overflow: hidden; }
+.rf-bar__track:empty { background: #262949; }
+.rf-bar__part { flex-basis: 0; min-width: 2px; }
+.rf-bar__total { text-align: right; font-size: 15px; font-variant-numeric: tabular-nums; }
+.rf-shares { display: grid; }
+.rf-share { display: grid; grid-template-columns: minmax(0, 1fr) 46px 54px; align-items: center; gap: 4px; min-height: 40px; font-size: 15px; }
+.rf-share + .rf-share { border-top: 1px solid var(--hair); }
+.rf-share--head { min-height: 26px; color: var(--secondary); font-size: 13px; }
+.rf-share--head > span, .rf-share__pct { text-align: right; font-variant-numeric: tabular-nums; }
+.rf-share__name { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 17px; }
+.rf-share__name > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rf-share.is-empty { color: var(--secondary); opacity: 0.7; }
+.rf-swatch { display: inline-block; width: 16px; height: 10px; border-radius: 3px; flex: none; }
+
+/* Rows of the cards and of the pushed screens. */
+.rf-rows { display: grid; }
+.rf-row { display: grid; gap: 6px; padding: 12px 0; min-width: 0; }
+.rf-rows > .rf-row:first-child { padding-top: 0; }
+.rf-rows > .rf-row:last-child { padding-bottom: 0; }
+.rf-rows > .rf-row + .rf-row { border-top: 1px solid var(--hair); }
+.rf-row__head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.rf-row__title { min-width: 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.rf-row__amount { flex: none; max-width: 55%; color: var(--secondary); font-size: 15px; text-align: right; font-variant-numeric: tabular-nums; }
+.rf-row__detail { color: var(--secondary); font-size: 13px; }
+.rf-line { font-size: 15px; }
+.rf-facts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+.rf-fact { display: inline-flex; align-items: baseline; gap: 4px; font-size: 15px; }
+.rf-fact__tag { color: var(--secondary); font-size: 13px; }
+.rf-group { display: grid; gap: 6px; }
+.rf-group__caption { color: var(--secondary); font-size: 13px; }
+
+/* A row that pushes a screen (R23, R27): 모두 보기 past a rule under a card's rows, its count at the end; or a row on
+   a card of its own, its detail beside the title. */
+.rf-nav {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 0; border: 0; background: none;
+  color: var(--text); font-size: 17px; text-align: left; cursor: pointer;
+}
+.rf-rows > .rf-nav { min-height: 41px; padding-top: 12px; border-top: 1px solid var(--hair); }
+.rf-card--nav { padding: 0; }
+.rf-card--nav > .rf-nav { min-height: 60px; padding: 16px; border-radius: inherit; }
+.rf-nav__title { flex: 1; min-width: 0; font-weight: 600; }
+.rf-card--nav .rf-nav__title { flex: none; }
+.rf-card--nav .rf-nav__chevron { margin-left: auto; }
+.rf-nav__detail { color: var(--secondary); font-size: 16px; font-variant-numeric: tabular-nums; }
+.rf-nav__chevron { display: inline-flex; color: var(--secondary); }
+.rf-nav__chevron svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* How blocks ended (R32): 완료 filled green, 일부 green stripes in a green edge, 못 함 gray, 기록 없음 a dashed outline,
+   진행 중 only an outline and never in a bar. */
+.rf-kinds { display: flex; gap: 2px; border-radius: 999px; overflow: hidden; }
+.rf-kinds:empty { background: #262949; }
+.rf-kinds--record { height: 8px; }
+.rf-kinds--item { height: 6px; }
+.rf-kind { flex-basis: 0; min-width: 2px; }
+.rf-kind--done { background: var(--success); }
+.rf-kind--partial { background: repeating-linear-gradient(45deg, var(--success) 0 2px, transparent 2px 4px); box-shadow: inset 0 0 0 1px var(--success); }
+.rf-kind--missed { background: var(--not-done); }
+.rf-kind--unknown { background: none; border: 1px dashed var(--secondary); }
+.rf-kind--ongoing { background: none; box-shadow: inset 0 0 0 1px var(--secondary); }
+.rf-legend { display: flex; flex-wrap: wrap; gap: 8px 10px; }
+.rf-legend__item { display: inline-flex; align-items: center; gap: 4px; color: var(--secondary); font-size: 15px; }
+.rf-legend__item strong { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
+.rf-extra { font-size: 13px; }
+.rf-dots { display: flex; flex-wrap: wrap; gap: 6px; }
+.rf-dot { width: 12px; height: 12px; border-radius: 50%; }
+.rf-outcome { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 13px; font-weight: 600; }
+.rf-outcome--done, .rf-outcome--partial { color: var(--success); }
+.rf-outcome--missed, .rf-outcome--unknown { color: var(--secondary); }
+.rf-outcome--ongoing { color: var(--text); }
+.rf-unlinked { color: var(--secondary); font-size: 15px; }
+
+/* 예상 시간 고치기 (iOS's calibration card) and 돌아보기 (ReviewView), stacked lines with no rules between items. */
+.rf-calib { display: grid; gap: 6px; padding: 6px 0; }
+.rf-calib__current { font-size: 17px; }
+.rf-calib__samples { color: var(--secondary); font-size: 16px; }
+.rf-calib__proposed { font-size: 16px; font-weight: 600; }
+.rf-calib .btn { justify-self: start; }
+.rf-picks { display: flex; flex-wrap: wrap; gap: 8px; }
+/* iOS fills the other one too, tinted .secondary (ReviewView); dark text as on the web's other filled buttons. */
+.rf-picks > .btn[aria-pressed="false"] { background: var(--secondary); border-color: transparent; color: var(--midnight); }
+.rf-look { display: grid; gap: 5px; }
+.rf-look__title { font-size: 22px; font-weight: 700; }
+.rf-look__item { display: grid; gap: 5px; padding: 4px 0; }
+.rf-look__target { color: var(--secondary); font-size: 16px; }
+.rf-look__line { font-size: 17px; }
+.rf-look__line--secondary { color: var(--secondary); }
+.rf-label { display: flex; align-items: center; gap: 8px; }
+
+/* Reflect's pushed screens (R28): the tab under the bar of tabs, as 관리's, with 이전 and an inline title. */
+.sheet.rf-push {
+  width: min(1180px, 100%); height: 100dvh; max-height: none; padding: var(--safe-t) 0 calc(var(--tabbar) + var(--safe-b));
+  border: 0; border-radius: 0; background: linear-gradient(135deg, var(--midnight), var(--deep) 55%, var(--midnight));
+  box-shadow: none; animation: none;
+}
+.rf-push > .sheet__bar { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; padding: 6px var(--pad) 8px; }
+.rf-push > .sheet__bar > .sheet__title { grid-column: 2; grid-row: 1; text-align: center; font-size: 17px; font-weight: 600; }
+.rf-push > .sheet__bar > .icon-btn { grid-column: 1; grid-row: 1; border: 1px solid var(--border); background: var(--raised); }
+.rf-push > .sheet__bar > .btn { display: none; }
+.rf-push > .sheet__body { flex: 1; display: grid; align-content: start; gap: 14px; padding: 4px var(--pad) 28px; }
 
 /* ---- 알림 */
 .alert-notes { display: grid; gap: 10px; margin-top: 24px; }

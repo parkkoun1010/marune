@@ -4,12 +4,15 @@
 // Times: a block's `start` and `end` are minutes from its day's 00:00 on the app's 15-minute grid, `days` are 0..6
 // from Monday, an absolute time is a local stamp 'YYYY-MM-DDTHH:MM', a date is 'YYYY-MM-DD' (core/time.js).
 //
-// categories  { key, name, color '#RRGGBB'|null, icon? (category symbol), parent key|null, archived, order, createdAt }
+// categories  { key, name, color '#RRGGBB'|null, icon? (category symbol), parent key|null, sub? true, archived, order,
+//               createdAt }; `sub` marks a 세부 카테고리 with no 카테고리 (parent null), as iOS allows (C18)
 // routines    { key, title, notes, category, project key|null, level 'focus'|'maintain'|'rest' (집중·유지·쉼),
+//               strength? 'required' (반드시, with 집중)|'optional' (여유, with 유지)|null,
 //               minutes (한 회 시간, the length new slots start from)|null, weeklyTarget 0..7, minimumCount|null,
 //               availability, archived, order, createdAt }
 // projects    { key, title, notes, category, status 'focus'|'maintain'|'hold'|'done' (집중·유지·보류·완료),
-//               due 'YYYY-MM-DD'|null, availability, archived, order, createdAt }
+//               level? 'required' (반드시, with 집중)|'optional' (여유, with 유지)|null, due 'YYYY-MM-DD'|null,
+//               availability, archived, order, createdAt }   Planning reads `status` alone.
 // tasks       { id, title, notes, project key|null, category key|null (only without a project),
 //               status 'todo'|'doing'|'hold'|'done' (시작 전·진행 중·보류·완료), critical, estimate minutes|null,
 //               due 'YYYY-MM-DD' (end of that day)|'YYYY-MM-DDTHH:MM'|null, doneAt ISO|null, order, createdAt }
@@ -17,14 +20,17 @@
 //               need minutes|null (유동: that much of [start, end) is kept), from|null, to|null (dates in force),
 //               travelBefore, travelAfter, category|null, project|null }
 // slots       the usual week (보통 주), as web/demo/preset.js holds it, each with an id:
-//               { id, item, days, start, end, shortenable } | { id, free: true, days, start, end, rest }
+//               { id, item, days, start, end, shortenable, travelBefore?, travelAfter? } | { id, free: true, days, start, end, rest }
 //               | { id, buffer: true, days, start, end }   `item` is a routine's or project's key or a task's id.
+//               Each may hold from?, to? (dates in force, core/usual.js); absent is no bound, so old rows stay in force.
 // events      일정 { id, title, start stamp, end stamp, category|null, project|null, location, notes }
 // memos       메모 { id, title, start date, end date, category|null }
 // records     실행 기록, one per block or 일정: { id 'rec:<kind>:<ref id>', ref { kind 'block'|'event', id }, date,
 //               status 'done'|'partial'|'missed' (완료·일부·못 함), minutes (일부's, or 완료's when entered)|null, task id|null,
 //               title, category|null, item|null, start stamp, end stamp, at ISO }
-// weeks       { week (its Monday), usual { slots } (the 보통 주 it was stamped from: its baseline), plans, stampedAt }
+// weeks       { week (its Monday), usual { slots } (the 보통 주 in force that week, days cut, without from/to), plans, stampedAt,
+//               values? (this week's Plan list: { routines { key: { level?, count?, minimum? } }, projects { key: { level? } },
+//               tasks { id: { level?, remaining?, setAt? } } }; a document without it reads as {}) }
 //             plan: { id, item, day, start, end, source 'usual'|'deadline'|'balance'|'user', slot|null, task|null,
 //                     state 'planned'|'pushed'|'removed'|'cancelled', by (the 일정 that pushed it)|null, pinned }
 // changelog   변경 기록 { id, seq, at ISO, kind, summary }
@@ -41,12 +47,14 @@ export const PALETTE = ['#1B76E7', '#C74007', '#067D4D', '#AD51A7', '#194F5D', '
 
 export const ROUTINE_LEVELS = { focus: '집중', maintain: '유지', rest: '쉼' };
 export const PROJECT_STATUSES = { focus: '집중', maintain: '유지', hold: '보류', done: '완료' };
+/** A project's 분류 as iOS's ProjectLevel shows it, in its order: a status, or 반드시 and 여유 stored by `level`. */
+export const PROJECT_LEVELS = { required: '반드시', focus: '집중', maintain: '유지', optional: '여유', hold: '보류', done: '완료' };
 export const TASK_STATUSES = { todo: '시작 전', doing: '진행 중', hold: '보류', done: '완료' };
 export const RECORD_STATUSES = { done: '완료', partial: '일부', missed: '못 함' };
 
 export const COLLECTIONS = ['categories', 'routines', 'projects', 'tasks', 'life', 'slots', 'events', 'memos',
   'records', 'weeks', 'changelog'];
-const NAMES = { categories: '카테고리', routines: '루틴', projects: '프로젝트', tasks: '할 일', life: '보호 일정', slots: '보통 주 칸',
+const NAMES = { categories: '카테고리', routines: '루틴', projects: '프로젝트', tasks: '할 일', life: '보호 일정', slots: '평소 시간표 칸',
   events: '일정', memos: '메모', records: '실행 기록', weeks: '주', changelog: '변경 기록' };
 /** The field each collection is keyed by. */
 export const ID_FIELD = { categories: 'key', routines: 'key', projects: 'key', weeks: 'week' };
@@ -84,10 +92,13 @@ export function itemOf(data, key) {
   return t ? { kind: 'task', item: t } : null;
 }
 
-/** The top category of a category key (itself, or its parent for a 세부 카테고리). */
+/** Whether a category is a 세부 카테고리: one under a 카테고리, or one marked `sub` that has none. */
+export const isSubCategory = (c) => c.parent != null || c.sub === true;
+
+/** The top category of a category key (itself, or its parent for a 세부 카테고리; none for one without a parent). */
 export function topCategory(data, key) {
   const c = data.categories.find((x) => x.key === key);
-  return c?.parent ?? c?.key ?? null;
+  return c?.parent ?? (c?.sub ? null : c?.key) ?? null;
 }
 
 /**
@@ -164,14 +175,16 @@ const isSpan = (o, max = DAY) => isMinute(o.start, DAY) && isMinute(o.end, max) 
 
 const RULES = {
   categories: (c) => isKey(c.key) && isText(c.name, 40) && (c.color === null || COLOR_RE.test(c.color)) && isRef(c.parent)
-    && (c.icon == null || (typeof c.icon === 'string' && /^[a-z0-9.]{1,80}$/.test(c.icon)))
+    && (c.sub === undefined || c.sub === true) && (c.icon == null || (typeof c.icon === 'string' && /^[a-z0-9.]{1,80}$/.test(c.icon)))
     && isBool(c.archived) && Number.isFinite(c.order),
   routines: (r) => isKey(r.key) && isText(r.title, 100) && isText(r.notes, 2000) && isRef(r.category) && isRef(r.project)
-    && r.level in ROUTINE_LEVELS && (r.minutes === null || isMinute(r.minutes)) && Number.isInteger(r.weeklyTarget)
+    && r.level in ROUTINE_LEVELS && (r.strength == null || r.strength === 'required' || r.strength === 'optional')
+    && (r.minutes === null || isMinute(r.minutes)) && Number.isInteger(r.weeklyTarget)
     && r.weeklyTarget >= 0 && r.weeklyTarget <= 7 && (r.minimumCount === null || Number.isInteger(r.minimumCount))
     && isAvailability(r.availability) && isBool(r.archived) && Number.isFinite(r.order),
   projects: (p) => isKey(p.key) && isText(p.title, 100) && isText(p.notes, 2000) && isRef(p.category)
-    && p.status in PROJECT_STATUSES && (p.due === null || DATE_RE.test(p.due)) && isAvailability(p.availability)
+    && p.status in PROJECT_STATUSES && (p.level == null || p.level === 'required' || p.level === 'optional')
+    && (p.due === null || DATE_RE.test(p.due)) && isAvailability(p.availability)
     && isBool(p.archived) && Number.isFinite(p.order),
   tasks: (t) => isKey(t.id) && isText(t.title, 100) && isText(t.notes, 2000) && isRef(t.project) && isRef(t.category)
     && t.status in TASK_STATUSES && isBool(t.critical) && (t.estimate === null || isMinute(t.estimate, 100 * 60))
@@ -179,7 +192,9 @@ const RULES = {
   life: (f) => isKey(f.id) && isText(f.title, 40) && isDays(f.days) && isSpan(f, 2 * DAY) && f.end - f.start <= DAY
     && (f.need === null || isMinute(f.need)) && (f.from === null || DATE_RE.test(f.from)) && (f.to === null || DATE_RE.test(f.to))
     && isMinute(f.travelBefore) && isMinute(f.travelAfter) && isRef(f.category) && isRef(f.project),
-  slots: (s) => isKey(s.id) && isDays(s.days) && isSpan(s) && (
+  slots: (s) => isKey(s.id) && isDays(s.days) && isSpan(s)
+    && (s.from == null || DATE_RE.test(s.from)) && (s.to == null || DATE_RE.test(s.to))
+    && (s.travelBefore == null || isMinute(s.travelBefore)) && (s.travelAfter == null || isMinute(s.travelAfter)) && (
     (s.item != null && isKey(s.item) && isBool(s.shortenable))
     || (s.free === true && isMinute(s.rest) && s.rest <= s.end - s.start)
     || s.buffer === true),
@@ -201,8 +216,29 @@ const RULES = {
 /** The collections of `doc` at the current schema. Older schemas are brought forward here, one version at a time. */
 export function migrate(doc) {
   check(Number.isInteger(doc.schema) && doc.schema >= 1, '백업 버전 정보가 올바르지 않아요.');
-  check(doc.schema <= SCHEMA, '더 최신 버전의 마룬에서 만든 백업이에요.');
+  check(doc.schema <= SCHEMA, '이 앱 버전에서 지원하지 않는 백업이에요.');
   return doc;
+}
+
+/**
+ * 데이터 상태 (iOS's integrity report): a record that breaks its rule or repeats an id needs recovery; a repeated
+ * 변경 기록 number only needs a look, since two tabs can number one entry alike. { level, kinds, issues }.
+ */
+export function diagnose(data) {
+  const issues = [];
+  for (const c of COLLECTIONS) {
+    const ids = new Set();
+    for (const doc of data[c] ?? []) {
+      let ok = false;
+      try { ok = Boolean(doc) && typeof doc === 'object' && RULES[c](doc) && !ids.has(idOf(c, doc)); } catch (_) { ok = false; }
+      if (!ok) issues.push({ severity: 'blocking', collection: c });
+      else ids.add(idOf(c, doc));
+    }
+  }
+  const seqs = (data.changelog ?? []).map((e) => e?.seq);
+  if (new Set(seqs).size < seqs.length) issues.push({ severity: 'warning', collection: 'changelog' });
+  const level = issues.some((i) => i.severity === 'blocking') ? 'blocking' : issues.length ? 'warning' : 'healthy';
+  return { level, kinds: COLLECTIONS.length, issues };
 }
 
 /** A backup of everything but the settings, which stay with the browser. */

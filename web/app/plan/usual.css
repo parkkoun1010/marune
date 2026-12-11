@@ -1,0 +1,57 @@
+/* 관리 › 평소 시간표 (usual.js), as iOS's UsualWeekEditorView: the week on seven columns of 44px hours in a card,
+   the hours it gives below it, and a sheet for each slot. */
+.uw { display: grid; gap: 14px; padding-top: 6px; }
+.uw-card { padding: 16px; border: 1px solid rgba(48, 51, 87, 0.75); border-radius: 22px; background: rgba(20, 23, 51, 0.92); }
+
+/* The grid (UsualWeekGrid): a 20px rail of even hours, then seven columns 3px apart. */
+.uw-grid { padding: 10px; }
+.uw-grid__heads, .uw-grid__body { display: grid; grid-template-columns: 20px repeat(7, minmax(0, 1fr)); gap: 3px; }
+.uw-grid__heads { margin-bottom: 6px; color: var(--secondary); font-size: 12px; font-weight: 600; text-align: center; }
+.uw-grid__body { position: relative; }
+.uw-grid__rail { position: relative; }
+.uw-grid__hour { position: absolute; right: 0; color: var(--secondary); font-size: 11px; line-height: 14px; font-variant-numeric: tabular-nums; }
+.uw-grid__line { position: absolute; left: 23px; right: 0; height: 0.5px; background: rgba(48, 51, 87, 0.7); pointer-events: none; }
+.uw-grid__day { position: relative; min-width: 0; cursor: pointer; }
+.uw-block {
+  position: absolute; left: 0; right: 0; display: block; margin: 0; padding: 3px 2px 0; border: 0; border-radius: 6px;
+  background: var(--midnight); color: var(--text); font: 600 11px/1.25 var(--sans); text-align: center; overflow: hidden; cursor: pointer;
+}
+.uw-block > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+/* A 보호 일정 lies under the slots and lets a tap through to the empty time it covers. */
+.uw-block--frame { color: var(--secondary); pointer-events: none; cursor: default; }
+.uw-block--item.is-dark { color: var(--midnight); }
+.uw-block--free { box-shadow: inset 0 0 0 1.5px var(--slate); }
+.uw-block--free.is-kept { background: linear-gradient(rgba(122, 140, 196, 0.18), rgba(122, 140, 196, 0.18)), var(--midnight); }
+.uw-block--buffer { border: 1.5px dashed var(--secondary); color: var(--secondary); padding-top: 1.5px; }
+.uw-block:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+.uw-lock { fill: currentColor; vertical-align: -1px; }
+
+/* The totals (UsualWeekTotalsCard): swatch, name, a bar against the longest, and the length. */
+.uw-totals { display: grid; gap: 12px; }
+.uw-total { display: grid; grid-template-columns: 12px 96px minmax(0, 1fr) minmax(78px, auto); align-items: center; gap: 10px; }
+.uw-swatch { display: grid; place-items: center; width: 12px; height: 12px; border-radius: 3px; color: var(--text); }
+.uw-swatch--free { box-shadow: inset 0 0 0 1.5px var(--slate); }
+.uw-swatch--keptFree { background: rgba(122, 140, 196, 0.18); box-shadow: inset 0 0 0 1.5px var(--slate); }
+.uw-swatch--buffer { border: 1.5px dashed var(--secondary); }
+.uw-total__name { overflow: hidden; color: var(--text); font-size: 15px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.uw-total__track { height: 6px; border-radius: 3px; background: #262949; overflow: hidden; }
+.uw-total__track i { display: block; height: 100%; border-radius: 3px; }
+.uw-total__time { color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+
+/* One slot's sheet (UsualWeekSlotSheet). */
+.uw-form { display: grid; gap: 16px; padding-bottom: 8px; }
+.uw-what { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 10px 16px; }
+.uw-what__label { flex: 1; color: var(--text); font-size: 17px; }
+.uw-what__swatch { width: 10px; height: 10px; flex: none; border-radius: 3px; }
+.uw-what .uw-what__select {
+  width: auto; max-width: 62%; field-sizing: content; min-height: 32px; padding: 4px 22px 4px 4px; border: 0; background-color: transparent;
+  color: var(--secondary); text-align: right; text-overflow: ellipsis; background-position: calc(100% - 10px) 14px, calc(100% - 5px) 14px;
+}
+.uw-what .uw-what__select.is-empty { color: var(--amber); }
+.uw-when, .uw-item, .uw-choice { display: grid; gap: 12px; }
+.uw-choice { gap: 8px; }
+.uw-caption { margin: 0; color: var(--secondary); font-size: 12px; font-weight: 600; }
+.uw-windows { font-weight: 400; }
+.uw-rule { width: 100%; margin: 0; border: 0; border-top: 1px solid rgba(48, 51, 87, 0.45); }
+.uw-item .m-switch { min-height: 44px; padding: 0; }
+.uw-delete { color: var(--danger); }

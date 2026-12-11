@@ -1,51 +1,33 @@
-// 검색 (CA-12): a sheet with the keyboard up, results as they are typed, each opening its own screen. 검색 결과 없음
-// waits 0.3초, so it does not flicker while Korean is still being composed.
+// 검색 (CA-12), as iOS's ScheduleSearchView: a sheet with the keyboard up, results as they are typed, and a result opens
+// its 일정 상세 over the search, which reads the results again once it is changed and closes (D45). 찾은 것이 없어요
+// waits 0.3초, so it does not flicker while Korean is still being composed (D43).
 
 import { recordId } from '../../core/model.js';
 import { openItem } from '../shell.js';
 import { store } from '../store.js';
-import { h, openSheet, toast } from '../ui.js';
-import { buildIndex, search } from './logic/search.js';
-import { openRecord } from './record.js';
-import { categoryColor, dayShort, nowStamp, recordText, when } from './words.js';
+import { h, openSheet, svg } from '../ui.js';
+import { buildIndex, resultIcon, search } from './logic/search.js';
+import { recordIcon } from './mark.js';
+import { categoryColor, dayShort, nowStamp, when } from './words.js';
 
-const KIND_NAMES = { project: '프로젝트', task: '할 일', routine: '루틴' };
-const LIMIT = 60;
+const GLYPH = { light: 'var(--text)', dark: 'var(--midnight)', slate: 'var(--slate)' };
 
-/** Opens a result's detail, or its day on Today when details are unavailable. */
-function open(entry, close) {
-  close();
-  if (entry.type === 'plan' || entry.type === 'event') {
-    if (openItem(entry.type, entry.id)) return;
-    const ref = { kind: entry.type === 'plan' ? 'block' : 'event', id: entry.id };
-    const record = store.data.records.find((r) => r.id === recordId(ref)) ?? null;
-    const minutes = Math.round((Date.parse(entry.end) - Date.parse(entry.start)) / 60000);
-    if (entry.start <= nowStamp()) openRecord({ type: entry.type, id: entry.id, ref, title: entry.title, start: entry.start, end: entry.end, minutes, record });
-    else openItem('calendarDate', entry.start.slice(0, 10));
-    return;
-  }
-  if (!openItem(entry.type, entry.id)) toast('관리에서 확인할 수 있어요.');
-}
-
-function resultRow(entry, nowS, close) {
-  const color = categoryColor(store.data, entry.category);
-  let detail, trailing = null;
+/** A result's row, as iOS's (D44): the kind's icon on its 카테고리's tile, the title, the day and time, and the record's mark. */
+function resultRow(entry, nowS) {
+  const look = resultIcon(entry, categoryColor(store.data, entry.category));
+  let detail, record = null;
   if (entry.type === 'memo') {
     const last = entry.memo.end;
     detail = entry.memo.start === last ? dayShort(entry.memo.start, nowS) : `${dayShort(entry.memo.start, nowS)} – ${dayShort(last, nowS)}`;
-    trailing = '메모';
-  } else if (entry.start) {
-    detail = when(entry.start, entry.end, nowS);
-    const ref = { kind: entry.type === 'plan' ? 'block' : 'event', id: entry.id };
-    const record = store.data.records.find((r) => r.id === recordId(ref));
-    if (record) trailing = recordText(record);
   } else {
-    detail = KIND_NAMES[entry.type];
+    detail = when(entry.start, entry.end, nowS);
+    record = store.data.records.find((r) => r.id === recordId({ kind: entry.type === 'plan' ? 'block' : 'event', id: entry.id }));
   }
-  return h('button', { type: 'button', class: 'result', onclick: () => open(entry, close) },
-    h('span', { class: 'result__mark', style: { background: color ?? 'var(--slate)' } }),
+  return h('button', { type: 'button', class: 'result', 'aria-description': '두 번 탭하면 일정 상세가 열려요',
+    onclick: (e) => { e.currentTarget.blur(); openItem(entry.type, entry.id); } },
+    h('span', { class: 'flow__icon', style: { background: look.fill, color: GLYPH[look.glyph] } }, svg(look.icon, 16)),
     h('span', { class: 'result__body' }, h('span', { class: 'result__title' }, entry.title), h('span', { class: 'result__detail' }, detail)),
-    trailing ? h('span', { class: 'result__trailing' }, trailing) : null);
+    record ? h('span', { class: `result__trailing rec--${record.status}` }, recordIcon(record.status, 22)) : null);
 }
 
 export function openSearch() {
@@ -58,12 +40,11 @@ export function openSearch() {
     type: 'search', class: 'search__input', placeholder: '일정, 할 일, 메모 찾기', 'aria-label': '검색', enterkeyhint: 'search',
     autocomplete: 'off', oninput: (e) => { query = e.target.value; draw(); },
   });
-  let closeSheet = null;
 
   function group(title, entries, nowS) {
     if (!entries.length) return null;
     return h('section', { class: 'results__group' }, title ? h('h2', { class: 'group__title' }, title) : null,
-      h('div', { class: 'group__body' }, ...entries.slice(0, LIMIT).map((e) => resultRow(e, nowS, closeSheet))));
+      h('div', { class: 'group__body' }, ...entries.map((e) => resultRow(e, nowS))));
   }
 
   function draw() {
@@ -72,24 +53,21 @@ export function openSearch() {
     const nowS = nowStamp();
     const found = search(index, query, nowS);
     if (!found) return;
-    const total = found.upcoming.length + found.items.length + found.past.length;
-    if (!total) {
-      emptyTimer = setTimeout(() => results.append(h('p', { class: 'empty' }, '검색 결과 없음')), 300);
+    if (!found.upcoming.length && !found.past.length) {
+      emptyTimer = setTimeout(() => results.append(h('p', { class: 'empty' }, '찾은 것이 없어요')), 300);
       return;
     }
-    const named = [found.upcoming, found.items, found.past].filter((g) => g.length).length > 1;
+    // As iOS: 다가오는 일정 is named only above 지난 일정, which is always named.
     results.append(...[
-      group(named ? '다가오는 일정' : null, found.upcoming, nowS),
-      group(named ? '항목' : null, found.items, nowS),
-      group(named ? '지난 일정' : null, found.past, nowS)].filter(Boolean));
+      group(found.past.length ? '다가오는 일정' : null, found.upcoming, nowS),
+      group('지난 일정', found.past, nowS)].filter(Boolean));
   }
 
   openSheet({
     title: '검색',
     full: true,
     onClose: () => { clearTimeout(emptyTimer); off?.(); },
-    render(body, close) {
-      closeSheet = close;
+    render(body) {
       body.append(input, results);
     },
   });

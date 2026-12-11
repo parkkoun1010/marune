@@ -2,7 +2,7 @@
 // applying each patch the way the store does.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyData } from '../core/model.js';
+import { emptyData, recordId } from '../core/model.js';
 import { applyPatch } from '../core/patch.js';
 import * as L from '../app/manage/logic.js';
 
@@ -53,39 +53,50 @@ test('a deadline counts whole days, says 오늘까지 on the day, and is not cou
   assert.equal(L.dueText('2026-12-15T14:00', TODAY), '12월 15일 14:00');
 });
 
-test('a category in use cannot be archived; finished items and a task on hold do not hold it', () => {
+// C30, C31 (2026-12-10): iOS's counts and words, 0개 included; a finished project not archived still holds a 카테고리.
+test('a category in use cannot be archived; archived items and a task on hold do not hold it', () => {
   const busy = data({ categories: [cat('study')], projects: [project('p')], routines: [routine('r')] });
-  assert.match(L.archiveRefusal(busy, 'study'), /프로젝트 1개, 루틴 1개가 남아 있어요/);
-  const quiet = data({ categories: [cat('study')], projects: [project('p', { status: 'done' })], tasks: [task('t', { status: 'hold' })], routines: [routine('r', { archived: true })] });
+  assert.match(L.archiveRefusal(busy, 'study'), /세부 카테고리 0개, 프로젝트 1개, 루틴 1개, 할 일 0개가 남아 있어요/);
+  const quiet = data({ categories: [cat('study')], projects: [project('p', { status: 'done', archived: true })], tasks: [task('t', { status: 'hold' })], routines: [routine('r', { archived: true })] });
   assert.equal(L.archiveRefusal(quiet, 'study'), null);
   const withSub = data({ categories: [cat('study'), cat('exam', { parent: 'study' })] });
   assert.match(L.archiveRefusal(withSub, 'study'), /세부 카테고리 1개/);
   const subInUse = data({ categories: [cat('study'), cat('exam', { parent: 'study' })], tasks: [task('t', { category: 'exam' })] });
-  assert.match(L.archiveRefusal(subInUse, 'exam'), /이 세부 카테고리를 쓰는 할 일 1개가 있어요/);
+  assert.match(L.archiveRefusal(subInUse, 'exam'), /이 세부 카테고리를 쓰는 프로젝트 0개, 할 일 1개, 루틴 0개가 있어요/);
 });
 
-test('deleting a category moves everything that names it or its 세부 카테고리 to the kept one, and nothing vanishes', () => {
+test('deleting a category moves what names it to the kept one, and its 세부 카테고리 stay as categories with what they hold', () => {
   const d = data({
-    categories: [cat('study', { archived: true }), cat('exam', { parent: 'study', archived: true }), cat('work')],
+    categories: [cat('study', { archived: true, color: '#FF9F0A', icon: 'book' }), cat('exam', { parent: 'study', archived: true, order: 1 }),
+      cat('quiz', { parent: 'study', archived: true }), cat('work', { order: 3 })],
     projects: [project('p', { category: 'exam', status: 'done' })],
     tasks: [task('in-p', { project: 'p', category: null }), task('alone', { category: 'study', status: 'done' })],
     routines: [routine('r', { category: 'study', archived: true })],
     life: [life('l', { category: 'study' })],
     events: [{ id: 'e', title: 'e', start: '2026-12-07T10:00', end: '2026-12-07T11:00', category: 'exam', project: null, location: '', notes: '' }],
     memos: [{ id: 'm', title: 'm', start: TODAY, end: TODAY, category: 'study' }],
-    records: [{ id: 'rec:block:x', category: 'exam' }],
+    records: [{ id: 'rec:block:x', category: 'exam' }, { id: 'rec:block:z', category: 'study' }],
   });
   const impact = L.deleteImpact(d, 'study');
-  assert.equal(impact.count, 6);
+  assert.equal(impact.movable, 2, 'only the projects, routines, and tasks that name the category itself move (C38)');
+  assert.deepEqual(impact.subs.map((c) => c.key), ['quiz', 'exam']);
   assert.deepEqual(impact.targets.map((c) => c.key), ['work']);
   assert.throws(() => L.deletePatch(d, 'study', null));
   const after = applyPatch(d, L.deletePatch(d, 'study', 'work'));
-  assert.deepEqual(after.categories.map((c) => c.key), ['work']);
-  for (const list of [after.projects, after.routines, after.life, after.events, after.memos, after.records]) assert.equal(list[0].category, 'work');
+  // Decided 2026-12-09: a 세부 카테고리 is not deleted with its category; it stays in 보관함 as a category of its own,
+  // in the deleted one's color and icon, after the others in its own order.
+  assert.deepEqual(L.topCategories(after, true).map((c) => [c.key, c.color, c.icon]), [['quiz', '#FF9F0A', 'book'], ['exam', '#FF9F0A', 'book']]);
+  const allOpen = { ...after, categories: after.categories.map((c) => ({ ...c, archived: false })) };
+  assert.deepEqual(L.topCategories(allOpen).map((c) => c.key), ['work', 'quiz', 'exam']);
+  assert.equal(after.projects[0].category, 'exam', 'what a 세부 카테고리 held stays with it');
+  assert.equal(after.events[0].category, 'exam');
+  assert.deepEqual(after.records.map((r) => r.category).sort(), ['exam', 'work']);
+  for (const list of [after.routines, after.life]) assert.equal(list[0].category, 'work');
+  assert.equal(after.memos[0].category, null, 'a 메모 lets the category go, as iOS lets an all-day 일정 go (C38)');
   assert.equal(after.tasks.find((t) => t.id === 'alone').category, 'work');
   assert.equal(after.tasks.find((t) => t.id === 'in-p').category, null, "a project's task follows its project");
   const historyOnly = data({ categories: [cat('old', { archived: true })], records: [{ id: 'rec:block:y', category: 'old' }] });
-  assert.equal(L.deleteImpact(historyOnly, 'old').count, 0, 'a record alone asks for no kept category');
+  assert.equal(L.deleteImpact(historyOnly, 'old').movable, 0, 'a record alone asks for no kept category');
   assert.equal(applyPatch(historyOnly, L.deletePatch(historyOnly, 'old', null)).records[0].category, null);
 });
 
@@ -107,9 +118,10 @@ test('a category groups current items and excludes completed or archived items',
   assert.deepEqual(listing.items.map((r) => r.id), ['thesis', 'wait', 'run']);
   assert.equal(listing.items.find((r) => r.id === 'wait').badge, '보류');
   assert.deepEqual(listing.groups.map((g) => [g.sub.key, g.items.map((r) => r.id)]), [['exam', ['read']]]);
+  // C12–C14 (2026-12-10): iOS says why nothing is listed, and offers the finished ones.
   const finishedOnly = data({ categories: [cat('study')], projects: [project('done', { status: 'done' })] });
-  assert.equal(L.categoryListing(finishedOnly, 'study').empty, true);
-  assert.equal(L.categoryListing(data({ categories: [cat('study')] }), 'study').empty, true);
+  assert.deepEqual(L.categoryListing(finishedOnly, 'study').empty, { kind: 'allFinished', count: 1 });
+  assert.deepEqual(L.categoryListing(data({ categories: [cat('study')] }), 'study').empty, { kind: 'noItems' });
 });
 
 test('a new category takes the first preset no active category uses; a restored one with none takes a free one', () => {
@@ -141,7 +153,7 @@ test('a task notes when it was done, forgets it when reopened, and moves in and 
 test('a routine steps a quarter hour at a time, keeps 최소 within its target, and rests while its project does', () => {
   assert.equal(L.stepLength(20, true), 30);
   assert.equal(L.stepLength(20, false), 15);
-  assert.equal(L.stepLength(15, false), 15);
+  assert.equal(L.stepLength(15, false), 0, "iOS's stepper goes down to 0분; saving then refuses it");
   assert.equal(L.stepLength(1440, true), 1440);
   assert.equal(L.clampMinimum(5, 3), 3);
   assert.equal(L.clampMinimum(0, 3), null);
@@ -170,60 +182,64 @@ test('a project change of category takes its routines and 보호 일정 along; d
   assert.equal(gone.routines[0].category, 'study');
 });
 
+test('deleting a project, a routine, or a task for good cancels its plans that have not started and have no record', () => {
+  const plan = (id, item, day, start, extra = {}) => ({ id, item, day, start, end: start + 60, source: 'usual', slot: null, task: null,
+    state: 'planned', by: null, pinned: false, ...extra });
+  const d = data({
+    categories: [cat('study')], projects: [project('band')], tasks: [task('t', { project: 'band', category: null })], routines: [routine('sing')],
+    weeks: [{ week: '2026-12-07', usual: { slots: [] }, plans: [
+      plan('past', 'band', 0, 600), plan('later', 'band', 2, 600), plan('out', 'band', 3, 600, { state: 'pushed', by: 'e' }),
+      plan('recorded', 'band', 4, 600), plan('task', 't', 2, 720, { task: 't' }), plan('song', 'sing', 2, 840),
+    ] }],
+    records: [{ id: recordId({ kind: 'block', id: 'recorded' }) }],
+  });
+  const NOW = '2026-12-08T15:00';
+  const states = (out) => Object.fromEntries(out.weeks[0].plans.map((p) => [p.id, p.state]));
+  assert.deepEqual(states(applyPatch(d, L.deleteProjectPatch(d, 'band', NOW))),
+    { past: 'planned', later: 'cancelled', out: 'cancelled', recorded: 'planned', task: 'cancelled', song: 'planned' });
+  assert.deepEqual(states(applyPatch(d, L.deleteRoutinePatch(d, 'sing', NOW))),
+    { past: 'planned', later: 'planned', out: 'pushed', recorded: 'planned', task: 'planned', song: 'cancelled' });
+  assert.deepEqual(states(applyPatch(d, L.deleteTaskPatch(d, 't', NOW))),
+    { past: 'planned', later: 'planned', out: 'pushed', recorded: 'planned', task: 'cancelled', song: 'planned' });
+});
+
 test('수면 is read by the night it starts, and a change may not leave a night without one', () => {
   const night = L.lifeOf({ ...L.lifeDraft(), title: '수면', days: [0, 1, 2, 3, 4, 5, 6], start: 23 * 60, end: 7 * 60 + 30 }, 'sleep');
   assert.deepEqual([night.start, night.end, night.days.length], [1380, 1890, 7]);
   const late = L.lifeOf({ ...L.lifeDraft(), title: '수면', days: [5], start: 60, end: 540 }, 'late');
   assert.deepEqual(late.days, [6], 'Saturday night after midnight is stored on Sunday');
   assert.deepEqual(L.lifeDraft(late).days, [5]);
-  assert.equal(L.lifeText(late, TODAY).days, '토');
-  const d = data({ life: [night] });
-  assert.equal(L.lifeProblem(d, { ...L.lifeDraft(night), title: '낮잠' }, 'sleep'), '매일 잠드는 시간이 사라집니다. 해당 요일을 다른 수면 시간에 먼저 추가하세요.');
-  assert.match(L.lifeProblem(d, { ...L.lifeDraft(night), days: [1, 2, 3, 4, 5, 6] }, 'sleep'), /^월에 잠드는/);
-  const two = data({ life: [night, L.lifeOf({ ...L.lifeDraft(), title: '수면', days: [0], start: 22 * 60, end: 6 * 60 }, 'mon')] });
-  assert.equal(L.lifeProblem(two, { ...L.lifeDraft(night), days: [1, 2, 3, 4, 5, 6] }, 'sleep'), null);
+  assert.equal(L.lifeText(late).days, '토');
+  // iOS's words (C59): a change that leaves a night without 수면 is refused.
+  assert.equal(L.sleepRefusal([night], [{ ...night, title: '낮잠' }]), '매일 잠드는 수면이 없어져요. 그 요일을 먼저 다른 수면에 넣어 주세요.');
+  assert.match(L.sleepRefusal([night], [{ ...night, days: [1, 2, 3, 4, 5, 6] }]), /^월에 잠드는/);
+  const monday = L.lifeOf({ ...L.lifeDraft(), title: '수면', days: [0], start: 22 * 60, end: 6 * 60 }, 'mon');
+  assert.equal(L.sleepRefusal([night, monday], [{ ...night, days: [1, 2, 3, 4, 5, 6] }, monday]), null);
   const weekNights = L.lifeOf({ ...L.lifeDraft(), title: '수면', days: [6, 0, 1, 2, 3], start: 23 * 60, end: 7 * 60 }, 'week');
   const lunch = life('lunch', { title: '점심', start: 720, end: 780 });
-  assert.deepEqual(L.lifeList(data({ life: [lunch, late, weekNights] })).fixed.map((f) => f.id), ['week', 'late', 'lunch'], '수면 first, the Sunday night first');
+  assert.deepEqual(L.lifeList(data({ life: [lunch, late, weekNights] })).fixed.map((f) => f.id), ['week', 'late', 'lunch'],
+    '수면 first, then by the first night shown, Monday first (C46)');
+});
+
+test('a 수면 on 일–목 nights, saved and opened again, still reads as those nights', () => {
+  const saved = L.lifeOf({ ...L.lifeDraft(), title: '수면', days: [6, 0, 1, 2, 3], start: 23 * 60, end: 7 * 60 }, 'week');
+  assert.deepEqual(L.lifeDraft(saved).days.sort(), [0, 1, 2, 3, 6]);
 });
 
 test('a 보호 일정 row reads its days and time, a 유동 one with no 시간대 keeps its time anywhere in the day', () => {
   const meal = L.lifeOf({ ...L.lifeDraft(), title: '점심', days: [0, 1, 2, 3, 4, 5, 6], flexible: true, band: false, need: 60 }, 'meal');
   assert.deepEqual([meal.start, meal.end, meal.need], [0, 1440, 60]);
-  assert.deepEqual(L.lifeText(meal, TODAY), { days: '매일', time: '하루 중 어딘가 약 1시간', period: null });
+  // iOS's words (C44, C45): days joined with ·, 하루 중 어딘가 · 약, and a 기간 as start~end.
+  assert.deepEqual(L.lifeText(meal), { days: '매일', time: '하루 중 어딘가 · 약 1시간', period: null });
   const cls = life('class', { days: [0, 2, 4], start: 540, end: 720, from: '2026-09-01', to: '2026-12-19', travelBefore: 30 });
-  assert.deepEqual(L.lifeText(cls, TODAY), { days: '월수금', time: '09:00–12:00', period: '9월 1일부터 12월 19일까지' });
-  assert.equal(L.lifeDropNote(cls, { ...L.lifeDraft(cls), flexible: true, band: true, need: 60 }), '저장하면 이동 시간이 빠져요.');
-  assert.equal(L.lifeProblem(data({}), { ...L.lifeDraft(), title: '운동', flexible: true, band: true, start: 600, end: 630, need: 60 }, 'x'), '필요한 시간보다 넓은 시간대를 골라 주세요.');
+  assert.deepEqual(L.lifeText(cls), { days: '월·수·금', time: '09:00–12:00', period: '9월 1일~12월 19일' });
 });
 
-test('할 수 있는 시간 rows and windows read each other back', () => {
+test('할 수 있는 시간 windows read as rows of shared days, and none is a problem', () => {
   const availability = { kind: 'windows', byDay: { 0: [[540, 1080]], 1: [[540, 1080]], 5: [[600, 1200]] } };
   const rows = L.windowRows(availability);
   assert.deepEqual(rows, [{ days: [0, 1], start: 540, end: 1080 }, { days: [5], start: 600, end: 1200 }]);
-  assert.deepEqual(L.windowsOf(rows), availability);
   assert.equal(L.availabilityProblem({ kind: 'windows', byDay: {} }), '할 수 있는 시간을 하나 이상 선택하세요.');
-});
-
-test('the guided start writes categories with the presets in order, 수면 by the night, routines and projects in their category', () => {
-  const draft = {
-    categories: ['학업', '건강'],
-    sleep: [{ nights: [6, 0, 1, 2, 3], start: 23 * 60 + 30, end: 7 * 60 + 30 }, { nights: [4, 5], start: 30, end: 9 * 60 }],
-    life: [{ title: '수업', days: [0, 2, 4], start: 540, end: 720 }],
-    routines: [{ title: '운동', category: '건강', weeklyTarget: 3 }],
-    projects: [{ title: '졸업 작품', category: '학업' }],
-  };
-  const d = applyPatch(emptyData(), L.startPatch(draft, AT));
-  assert.deepEqual(d.categories.map((c) => [c.name, c.color, c.order]), [['학업', '#1B76E7', 0], ['건강', '#C74007', 1]]);
-  const [weekNights, weekend, cls] = d.life;
-  assert.deepEqual([weekNights.days, weekNights.start, weekNights.end], [[0, 1, 2, 3, 6], 1410, 1890]);
-  assert.deepEqual([weekend.days, weekend.start], [[5, 6], 30], 'Friday and Saturday nights after midnight are kept on Saturday and Sunday');
-  assert.equal(L.lifeText(weekend, TODAY).days, '금토');
-  assert.equal(cls.title, '수업');
-  assert.equal(d.routines[0].category, d.categories[1].key);
-  assert.deepEqual([d.routines[0].level, d.routines[0].minutes, d.routines[0].weeklyTarget], ['maintain', null, 3]);
-  assert.equal(d.projects[0].category, d.categories[0].key);
-  assert.equal(d.projects[0].status, 'maintain');
 });
 
 test('reordering swaps one neighbor and renumbers only what moved; past either end nothing changes', () => {
@@ -233,5 +249,5 @@ test('reordering swaps one neighbor and renumbers only what moved; past either e
   assert.equal(L.reorder('categories', list, 'a', -1), null);
   assert.equal(L.daysText([0, 1, 2, 3, 4]), '평일');
   assert.equal(L.daysText([5, 6]), '주말');
-  assert.equal(L.daysText([0, 2, 4]), '월수금');
+  assert.equal(L.daysText([0, 2, 4]), '월·수·금');
 });

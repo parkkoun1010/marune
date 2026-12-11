@@ -1,75 +1,85 @@
 // 이번 주 맞추기 (§3.3): the week against its 보통 주 per 카테고리, what was pushed out, deadlines, and the engine's
 // proposal; 이대로 바꾸기 writes it in one go and 되돌리기 takes it back. Nothing changes without the user's tap.
+// As iOS's WeekBalancePlanCard.swift and WeekBalanceSheet.swift, it reads only this week.
 
 import { applyReport, dueText, makeReport, toggleProposal } from '../../core/replan.js';
-import { DAY_NAMES, clock, duration, hours, keyDate, mondayOf, nowIn, parseStamp } from '../../core/time.js';
+import { DAY_NAMES, clock, duration, hours, mondayOf, nowIn } from '../../core/time.js';
 import { readWeek } from '../../core/week.js';
 import { now } from '../clock.js';
 import { refresh } from '../shell.js';
 import { store } from '../store.js';
 import { track } from '../track.js';
 import { button, emptyState, h, openSheet, over, section, svg } from '../ui.js';
+import { appliedNotice, fell, pushedTitle, undoFailure, weekMark } from './logic/balance.js';
 
 const STATUS = {
-  met: () => ['마감 전 시간 확보', ''],
-  metByChanges: () => ['제안을 적용하면 마감 전 시간 확보', 'is-lavender'],
-  short: (row) => [`${duration(row.short)} 부족`, 'is-amber'],
-  unchecked: () => ['확인 불가', 'is-amber'],
+  met: () => ['맞출 수 있어요', ''],
+  metByChanges: () => ['아래처럼 넣으면 맞춰요', 'is-lavender'],
+  short: (row) => [`${duration(row.short)} 모자라요`, 'is-amber'],
+  unchecked: () => ['확인하지 못했어요', 'is-amber'],
 };
 
-let appliedNotice = null;
+/** What 이대로 바꾸기 changed: { week, undoId, title, detail, mark, failure }, kept while the week holds `mark`. */
+let applied = null;
 
 export function renderBalanceCard(data, week, report) {
-  const notice = appliedNotice?.week === week && store.lastUndo()?.id === appliedNotice.undoId ? appliedNotice : null;
-  if (notice) return h('section', { class: 'plan-week' },
-    h('p', { class: 'plan-week__impact', role: 'status' }, notice.title),
-    button('되돌리기', async () => {
-      try {
-        const result = await store.undo(notice.undoId);
-        if (result.ok) appliedNotice = null;
-        else notice.error = '이번 주 계획이 바뀌어 이 제안을 되돌릴 수 없어요.';
-      } catch { notice.error = '되돌리지 못했어요. 다시 시도해 주세요.'; }
-      refresh();
-    }, { kind: 'quiet', wide: true }),
-    notice.error ? h('p', { class: 'warn', role: 'alert' }, notice.error) : null);
+  if (applied && (applied.week !== week || weekMark(data, week) !== applied.mark)) applied = null;
+  if (applied) {
+    const notice = applied;
+    return h('section', { class: 'plan-week' },
+      h('p', { class: 'plan-week__impact', role: 'status' }, notice.title),
+      notice.detail ? h('p', { class: 'note' }, notice.detail) : null,
+      button('되돌리기', async () => {
+        let result;
+        try { result = await store.undo(notice.undoId); } catch { result = { ok: false }; }
+        if (result.ok) applied = null;
+        else {
+          // The change stays, and so does its card with what went wrong, until the week changes again.
+          notice.failure = undoFailure(result.reason);
+          notice.mark = weekMark(store.data, week);
+        }
+        refresh();
+      }, { kind: 'quiet', wide: true }),
+      notice.failure ? h('p', { class: 'warn', role: 'alert' }, notice.failure) : null);
+  }
   const pushed = report.pushedOut;
-  if (!pushed.length) return h('button', { class: 'plan-week-link', type: 'button', onclick: () => openBalance(week) },
+  if (!pushed.length) return h('button', { class: 'plan-week-link', type: 'button', onclick: () => openBalance() },
     h('span', null, '이번 주 맞추기'), svg('next', 16));
-
-  const days = new Set(pushed.map((p) => data.events.find((event) => event.id === p.by)?.start)
-    .filter(Boolean).map((start) => DAY_NAMES[(keyDate(parseStamp(start).date).getDay() + 6) % 7]));
-  const counts = new Map();
-  for (const plan of pushed) counts.set(plan.category, (counts.get(plan.category) ?? 0) + plan.end - plan.start);
-  const impact = [...counts].map(([id, minutes]) => `${data.categories.find((c) => c.key === id)?.name ?? '카테고리 없음'} ${duration(minutes)}`).join(', ');
-  const title = `${days.size === 1 ? `${[...days][0]} ` : ''}일정으로 계획 ${pushed.length}개가 빠졌어요.`;
-  return h('section', { class: 'plan-week' }, h('p', { class: 'plan-week__impact' }, title), h('p', { class: 'note' }, impact),
-    button('이번 주 맞춰 보기', () => openBalance(week), { kind: 'decide', wide: true }));
+  return h('section', { class: 'plan-week' }, h('p', { class: 'plan-week__impact' }, pushedTitle(pushed, data.events)),
+    h('p', { class: 'note' }, fell(pushed, report.bars)),
+    button('이번 주 맞춰 보기', () => openBalance(), { kind: 'decide', wide: true }));
 }
 
-/** One bar: kept time, the change hatched, 일정 apart, a white mark at the 보통 주, amber at this week's target. */
+/**
+ * One bar: kept time, the part with no record lighter, the change hatched, 일정 apart, a white mark at the 보통 주,
+ * amber at this week's target.
+ */
 function barRow(bar) {
   const onlyEvents = bar.usual === 0 && bar.events > 0;
   const color = bar.color ? over(bar.color, 0.8) : 'var(--slate)';
   const scale = Math.max(bar.usual, bar.target, Math.max(bar.now, bar.after) + bar.events, 1) * 1.08;
   const pct = (m) => `${(m / scale) * 100}%`;
   const kept = Math.min(bar.now, bar.after), changed = Math.abs(bar.after - bar.now);
+  const unknown = Math.min(bar.unknown, kept);
   const total = kept + changed + bar.events;
   const share = (m) => `${(m / Math.max(total, 1)) * 100}%`;
   const fill = h('div', { class: 'cbar__fill', style: { width: pct(total) } },
-    kept > 0 ? h('i', { style: { width: share(kept), background: color } }) : null,
+    kept > unknown ? h('i', { style: { width: share(kept - unknown), background: color } }) : null,
+    unknown > 0 ? h('i', { style: { width: share(unknown), background: color, opacity: '0.45' } }) : null,
     changed > 0 ? h('i', { class: 'hatch', style: { width: share(changed), '--h': bar.after > bar.now ? (bar.color ?? 'var(--slate)') : 'var(--secondary)' } }) : null,
     bar.events > 0 ? h('i', { class: 'evt', style: { width: share(bar.events) } }) : null);
   const track = h('div', { class: 'cbar__track' }, fill,
     onlyEvents ? null : h('span', { class: 'cbar__mark', style: { left: `calc(${pct(bar.usual)} - 1px)` } }),
     bar.target !== bar.usual ? h('span', { class: 'cbar__mark cbar__mark--target', style: { left: `calc(${pct(bar.target)} - 1px)` } }) : null);
   const said = onlyEvents ? `${bar.name}, 일정 ${hours(bar.events)}시간`
-    : [bar.name, `지금 ${hours(bar.now)}시간`, bar.after !== bar.now ? `바꾸면 ${hours(bar.after)}시간` : null, `보통 ${hours(bar.usual)}시간`,
-      bar.target !== bar.usual ? `이번 주 목표 ${hours(bar.target)}시간` : null, bar.events ? `일정 ${hours(bar.events)}시간` : null].filter(Boolean).join(', ');
+    : [bar.name, `지금 ${hours(bar.now)}시간`, bar.after !== bar.now ? `바꾸면 ${hours(bar.after)}시간` : null, `평소 ${hours(bar.usual)}시간`,
+      bar.target !== bar.usual ? `이번 주 목표 ${hours(bar.target)}시간` : null, bar.unknown > 0 ? `기록 없음 ${hours(bar.unknown)}시간` : null,
+      bar.events ? `일정 ${hours(bar.events)}시간` : null].filter(Boolean).join(', ');
   return h('div', { class: 'cbar', role: 'img', 'aria-label': said },
     h('span', { class: 'cbar__name' }, bar.name), track,
     h('div', { class: 'cbar__num' },
       h('b', null, onlyEvents ? hours(bar.events) : bar.after === bar.now ? hours(bar.now) : `${hours(bar.now)} → ${hours(bar.after)}`),
-      h('small', null, onlyEvents ? '일정' : bar.target !== bar.usual ? `보통 ${hours(bar.usual)}, 목표 ${hours(bar.target)}` : `보통 ${hours(bar.usual)}`)));
+      h('small', null, onlyEvents ? '일정' : bar.target !== bar.usual ? `평소 ${hours(bar.usual)} · 이번 주 ${hours(bar.target)}` : `평소 ${hours(bar.usual)}`)));
 }
 
 function plainRow(title, time, status = null, statusClass = '', detail = null) {
@@ -86,30 +96,36 @@ function changeRow(change, selected, onToggle) {
       h('span', { class: 'srow__detail', id: `balance-change-${change.id}` }, change.detail)));
 }
 
-export function openBalance(week) {
+/** The sheet over this week (P31: iOS reads only the week of now). */
+export function openBalance() {
+  const week = mondayOf(now());
   let note = null;
-  let snapshot;
-  let selected;
+  let snapshot = null;
+  let selected = new Set();
   let applying = false;
-  const weekName = week === mondayOf(now()) ? '이번 주' : '이 주';
   const readSnapshot = () => {
     const data = store.data;
     const doc = store.find('weeks', week);
-    if (!doc) return null;
+    if (!doc?.usual.slots.length) return null;
     const read = readWeek(data, doc, nowIn(week, now()));
     return { data, doc, read, report: makeReport(read) };
   };
   function load() {
-    snapshot = readSnapshot();
-    selected = new Set(snapshot?.report.changes.map((c) => c.id));
+    try {
+      snapshot = readSnapshot();
+      selected = new Set(snapshot?.report.changes.map((c) => c.id));
+    } catch {
+      // As iOS, what was read before stays; with nothing read the sheet says there is nothing to fit.
+      note = '이번 주를 읽지 못했어요';
+    }
   }
   load();
   openSheet({
-    title: `${weekName} 맞추기`,
+    title: '이번 주 맞추기',
     className: 'sheet--balance',
     render(body, close, api) {
-      body.append(h('h2', { class: 'display-title balance-heading' }, `${weekName} 맞추기`));
-      if (!snapshot) { body.append(emptyState('이번 주 계획 없음')); return; }
+      if (!snapshot) { body.append(emptyState('이번 주에 맞출 평소 시간표가 없어요')); return; }
+      body.append(h('h2', { class: 'display-title balance-heading' }, '이번 주 맞추기'));
       const { read, report } = snapshot;
       const chosen = report.changes.filter((c) => selected.has(c.id));
       const proposalRow = (c) => changeRow(c, selected.has(c.id), () => {
@@ -117,8 +133,16 @@ export function openBalance(week) {
         api.refresh();
         body.querySelector(`[data-change-id="${c.id}"]`)?.focus({ preventScroll: true });
       });
-      const bars = [...report.bars, report.free].map((b) => barRow({ ...b, after: b.now + chosen.reduce((sum, c) => sum + (c.minutes[b.id] ?? 0), 0) }));
-      body.append(section('이번 주 시간, 흰 줄이 보통 주', bars));
+      const bars = [...report.bars, report.free].map((b) => barRow({
+        ...b, unknown: read.unknown[b.id] ?? 0, after: b.now + chosen.reduce((sum, c) => sum + (c.minutes[b.id] ?? 0), 0),
+      }));
+      body.append(section('이번 주 시간, 흰 줄이 평소 시간표', bars));
+      // As iOS's minimumScaleFactor(0.7), a long name such as 카테고리 없음 shrinks to fit before it is cut.
+      requestAnimationFrame(() => {
+        for (const name of body.querySelectorAll('.cbar__name')) {
+          for (let size = 16; name.scrollWidth > name.clientWidth && size > 11.2; size -= 0.8) name.style.fontSize = `${size - 0.8}px`;
+        }
+      });
 
       if (read.pushedOut.length) {
         body.append(section('빠진 계획', ...read.pushedOut.map((p) => plainRow(p.title, `(${DAY_NAMES[p.day][0]}) ${clock(p.start)}–${clock(p.end)}`))));
@@ -138,7 +162,7 @@ export function openBalance(week) {
       }
       if (balance.length) body.append(section('이렇게 맞추면 어떨까요', balance.map(proposalRow)));
       if (report.left.length) {
-        body.append(section('이번 주에는 못 채우는 계획', ...report.left.map((l) => plainRow(`${l.title} ${duration(l.minutes)}`, null, null, '', l.reason))));
+        body.append(section('이번 주에는 못 채워요', ...report.left.map((l) => plainRow(`${l.title} ${duration(l.minutes)}`, null, null, '', l.reason))));
       }
       if (note) body.append(h('p', { class: 'warn balance-error', role: 'alert' }, note));
       body.append(h('div', { class: 'actions' },
@@ -148,14 +172,15 @@ export function openBalance(week) {
   });
 
   function stale(api) {
-    note = '이번 주 계획이 바뀌어 제안을 다시 계산했어요.';
+    note = '그사이 이번 주가 바뀌어서 다시 맞춰 봤어요';
     load();
     api.refresh();
   }
 
   async function apply(close, api) {
     if (applying || !selected.size) return;
-    const fresh = readSnapshot();
+    let fresh;
+    try { fresh = readSnapshot(); } catch { fresh = null; }
     if (!fresh || fresh.data !== snapshot.data || JSON.stringify(fresh.report.proposal) !== JSON.stringify(snapshot.report.proposal)) return stale(api);
     const { data, doc, read, report } = fresh;
     const out = applyReport(data, doc, read, report, selected);
@@ -168,29 +193,15 @@ export function openBalance(week) {
         log: { kind: 'apply', summary: `이번 주 맞추기 제안 ${chosen.length}개 적용` } });
       applying = false;
       if (!undoId) return stale(api);
-      appliedNotice = { week, undoId, title: summaryOf(chosen, read.info) };
+      const titles = Object.fromEntries(Object.values(read.info).map((it) => [it.key, it.title]));
+      applied = { week, undoId, ...appliedNotice(chosen, titles), mark: weekMark(store.data, week), failure: null };
       track('app_replan_applied');
       close();
       refresh();
     } catch {
       applying = false;
-      note = '제안을 저장하지 못했어요. 다시 시도해 주세요.';
+      note = '바꾸지 못했어요. 다시 해 주세요.';
       api.refresh();
     }
   }
-}
-
-function summaryOf(chosen, info) {
-  const items = new Map();
-  for (const c of chosen) {
-    if (c.item == null) continue;
-    if (!items.has(c.item)) items.set(c.item, new Set());
-    items.get(c.item).add(c.day);
-  }
-  const lines = [...items].map(([item, days]) => {
-    const ordered = [...days].sort((a, b) => a - b);
-    const when = ordered.length === 1 ? DAY_NAMES[ordered[0]] : `${ordered.map((d) => DAY_NAMES[d][0]).join('·')}요일`;
-    return `${when}에 ${info[item]?.title ?? ''}`;
-  });
-  return lines.length ? `${lines.join(', ')} 배치 완료` : `이번 주 계획 ${chosen.length}개 조정 완료`;
 }

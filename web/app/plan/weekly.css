@@ -1,0 +1,77 @@
+/* 계획 세우기 on the Plan tab (app/plan/weekly.js), iOS u1's PlanningCommandView under Plan's cards; and Today's overlap
+   regions (app/reflect/today.js, T12), whose 겹친 시간 line weekly.js draws. */
+
+.pw { display: grid; gap: 20px; min-width: 0; margin-top: 20px; }
+.pw-icon { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* A card (commandCard): its icon and title, then what it says, 12 apart. */
+.pw-card { display: grid; gap: 12px; min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: 22px; background: var(--surface); }
+.pw-card__title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 17px; font-weight: 600; line-height: 1.35; }
+.pw-card__title .pw-icon { color: var(--secondary); }
+.pw-card h4 { margin: 0; font-size: 17px; font-weight: 600; }
+.pw-card p { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.pw-secondary { color: var(--secondary); }
+.pw-caption { color: var(--secondary); font-size: 12px; }
+.pw-small { font-size: 12px; }
+.pw-headline { font-size: 17px; font-weight: 600; }
+.pw-divider { height: 1px; background: rgba(48, 51, 87, 0.45); }
+.pw-lines { display: grid; gap: 4px; }
+/* iOS's secondary button keeps its own width and is a little smaller than the primary one. */
+.pw-card > .btn--quiet:not(.btn--wide), .pw-card > .btn--plain, .pw-choice > .btn { justify-self: start; }
+.pw .btn--quiet { min-height: 44px; padding: 12px 16px; font-size: 15px; }
+.pw-card > .btn--plain { min-height: 36px; padding: 4px 0; font-size: 16px; }
+
+/* 겹치는 계획 (P11), among Plan's cards. */
+* + .pw-adjust { margin-top: 18px; }
+.pw-adjust { gap: 10px; }
+.pw-adjust .pw-card__title .pw-icon { color: var(--text); }
+.pw-adjust__detail { color: var(--secondary); font-size: 15px; }
+
+/* 계획 상태: a spinner over what runs. */
+.pw-progress { display: grid; justify-items: center; gap: 8px; padding: 4px 0; color: var(--secondary); font-size: 15px; }
+.pw-spin { width: 20px; height: 20px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: pw-spin 0.8s linear infinite; }
+@keyframes pw-spin { to { transform: rotate(360deg); } }
+
+/* 할 수 있는 일: a row that opens where the outcome can change is a bordered button; one that only explains is text. */
+.pw-option { display: grid; gap: 3px; justify-items: start; width: 100%; text-align: left; }
+.pw .pw-option.btn { min-height: 44px; padding: 12px 16px; }
+.pw-option strong { color: var(--text); font-size: 17px; font-weight: 600; }
+.pw-option.btn strong { color: inherit; }
+.pw-option span { color: var(--secondary); font-size: 16px; font-weight: 400; line-height: 1.4; white-space: pre-line; }
+
+.pw-choice { display: grid; gap: 7px; padding: 4px 0; }
+.pw-choice strong { font-size: 17px; font-weight: 600; }
+
+/* 계획 제안's rows: lavender marks what the proposal adds or moves; the schedule and a plan left to rest stay neutral. */
+.pw-why { display: grid; gap: 4px; color: var(--secondary); font-size: 15px; }
+.pw-rows { display: grid; gap: 6px; }
+.pw-row { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 9px 12px; border-radius: 12px; background: rgba(20, 23, 51, 0.92); }
+.pw-row__icon { flex: none; align-self: center; display: grid; place-items: center; width: 20px; color: var(--secondary); }
+.pw-row__title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 17px; font-weight: 600; }
+.pw-row__word { flex: none; color: var(--secondary); font-size: 12px; font-weight: 600; }
+.pw-row__time { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--secondary); font-size: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pw-row__time .pw-icon { stroke-width: 2.4; }
+.pw-row--draftAdded, .pw-row--draftMovedTo { background: rgba(163, 122, 255, 0.14); }
+.pw-row--draftAdded .pw-row__icon, .pw-row--draftMovedTo .pw-row__icon, .pw-row--draftMovedTo .pw-row__time .pw-icon { color: var(--lavender); }
+.pw-row--draftCancelled { background: rgba(28, 31, 66, 0.5); }
+.pw-left { display: grid; gap: 4px; color: var(--secondary); font-size: 13px; }
+.pw-approve, .pw-pair { display: flex; gap: 8px; }
+.pw-approve { padding: 4px 0; }
+.pw-approve > .btn--primary, .pw-pair > .btn--primary { flex: 1; min-width: 0; }
+
+.pw-item { display: grid; gap: 3px; padding: 3px 0; }
+.pw-item strong { font-size: 17px; font-weight: 600; }
+.pw-answers { display: grid; gap: 8px; justify-items: start; }
+
+/* A field in a card (commandFieldStyle). Iru's grows from two lines to four. */
+.pw-card .pw-field { min-height: 44px; padding: 11px 12px; border-color: rgba(48, 51, 87, 0.9); background: rgba(28, 31, 66, 0.72); }
+.pw-card .pw-iru__field { resize: none; field-sizing: content; min-height: calc(2lh + 24px); max-height: calc(4lh + 24px); }
+.pw-iru__head { display: flex; align-items: center; gap: 10px; }
+.pw-iru__head img { flex: none; border-radius: 50%; }
+.pw-iru__head h3 { margin: 0; color: var(--lavender); font-size: 17px; font-weight: 600; }
+
+/* Today's overlap regions: the rows whose times overlap on one surface, under the time they share. */
+.flow__overlap { position: relative; margin-inline: -10px; padding-inline: 10px; border-radius: 18px; background: rgba(20, 23, 51, 0.85); }
+.flow__overlap-head { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 6px 0 6px 48px; }
+.flow__overlap-label { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-size: 13px; font-weight: 600; }
+.flow__overlap-head .btn { flex: none; min-height: 30px; padding: 4px 10px; border-radius: 10px; font-size: 13px; }

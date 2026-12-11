@@ -1,0 +1,94 @@
+/* 시간 잡기 (app/plan/request.js): iOS's PlanningInteractionRequestEditorContent and the cards it puts at the top of Plan. */
+
+.req-icon { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* The request: its own screen, as iOS's view that hides the tab bar, with 시간 제안 보기 held at the bottom. */
+.sheet--request { background: linear-gradient(180deg, var(--deep), var(--midnight)); }
+.sheet--request .sheet__title { font-size: 17px; }
+.sheet--request > .sheet__body { flex: 1; padding: 12px 20px 40px; }
+.req-identity::after { content: ''; display: block; height: 1px; margin-top: 12px; background: linear-gradient(to right, rgba(163, 122, 255, 0.58), transparent); }
+.req-area { color: var(--lavender); font-size: 12px; font-weight: 600; }
+.req-title { margin-top: 8px; font-size: 28px; font-weight: 600; line-height: 1.25; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.req-section { display: flex; flex-direction: column; gap: 16px; margin-top: 34px; scroll-margin-top: 12px; }
+.req-eyebrow { display: flex; align-items: center; gap: 8px; color: var(--lavender); font-size: 12px; font-weight: 600; }
+.req-eyebrow::after { content: ''; width: 28px; height: 1px; background: rgba(163, 122, 255, 0.3); }
+.req-question { margin: 0; font-size: 22px; font-weight: 600; }
+.req-amount { display: flex; align-items: baseline; gap: 10px; margin-top: 6px; }
+.req-amount span { color: var(--secondary); font-size: 15px; }
+.req-amount strong { font-size: 17px; font-weight: 600; }
+.req-note { color: var(--secondary); font-size: 12px; line-height: 1.45; }
+
+.req-choices { display: flex; gap: 8px; }
+.req-choice {
+  flex: 1 1 0; min-width: 0; min-height: 44px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  padding: 9px 4px; border-radius: 12px; border: 1px solid rgba(48, 51, 87, 0.72); background: rgba(28, 31, 66, 0.58);
+  color: var(--secondary); font: 500 15px/1.2 var(--sans); cursor: pointer;
+}
+.req-choice[aria-pressed='true'] { background: var(--amber-gradient); border-color: rgba(255, 179, 76, 0.75); color: var(--midnight); font-weight: 600; }
+.req-choice small { font-size: 11px; font-weight: 500; }
+.req-lengths { gap: 9px; }
+.req-lengths .req-choice { padding: 14px 4px; border-radius: 15px; font-size: 16px; font-weight: 600; }
+.req-periods .req-choice { padding: 10px 4px; border-color: transparent; }
+.req-toggle {
+  display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 36px; padding: 4px 0;
+  border: 0; background: none; color: var(--secondary); font: 600 16px var(--sans); cursor: pointer;
+}
+
+.req-panel { display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: 18px; border: 1px solid rgba(48, 51, 87, 0.6); background: rgba(20, 23, 51, 0.82); }
+.req-pair { display: flex; gap: 8px; }
+.req-pair > .btn { flex: 1 1 0; min-width: 0; }
+.req-custom .field { margin: 0; }
+
+.req-span { display: flex; align-items: center; gap: 12px; padding: 17px 18px; border-radius: 19px; border: 1px solid rgba(163, 122, 255, 0.24); background: rgba(20, 23, 51, 0.68); }
+.req-point { display: flex; flex-direction: column; gap: 3px; }
+.req-point strong { font-size: 17px; font-weight: 600; white-space: nowrap; }
+.req-point small { min-height: 1.2em; color: var(--secondary); font-size: 12px; }
+.req-point--end { align-items: flex-end; text-align: right; }
+.req-span__line { flex: 1; display: flex; align-items: center; gap: 6px; color: var(--lavender); }
+.req-span__line::before { content: ''; flex: 1; height: 1px; background: rgba(163, 122, 255, 0.42); }
+
+.req-surface { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; padding: 16px; border-radius: 22px; border: 1px solid var(--border); background: var(--surface); }
+.req-existing { margin-top: 24px; gap: 10px; }
+.req-surface h4 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 600; }
+.req-surface > p { color: var(--secondary); font-size: 15px; }
+.req-existing__row { display: flex; flex-direction: column; gap: 3px; }
+.req-existing__row span { font-size: 15px; font-weight: 500; }
+.req-existing__row small { color: var(--secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.req-surface > .req-existing__line { font-size: 12px; }
+.req-surface > .req-existing__line.is-strong { color: var(--lavender); font-size: 15px; }
+
+.req-dock { flex: none; padding: 10px 20px 8px; border-top: 1px solid var(--hair); background: rgba(10, 15, 41, 0.86); backdrop-filter: blur(14px); }
+
+/* Plan's cards, under its title and the week's card as iOS's rootCards (18pt apart). */
+* + [data-request-card] { margin-top: 18px; }
+.plan-title + [data-request-card] { margin-top: 0; }
+.req-iru { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 16px; background: color-mix(in srgb, var(--surface) 68%, transparent); }
+.req-iru img { flex: none; border-radius: 50%; }
+.req-iru p { flex: 1; color: var(--secondary); font-size: 15px; }
+.req-card { display: grid; gap: 14px; padding: 16px; border-radius: 22px; border: 1px solid var(--border); background: var(--surface); }
+.req-card__label { display: flex; align-items: center; gap: 8px; color: var(--lavender); font-size: 17px; font-weight: 600; }
+.req-card__label--failed { color: var(--text); }
+.req-card__label--done { color: var(--success); }
+.req-card__title { font-size: 20px; font-weight: 700; overflow-wrap: anywhere; }
+.req-card__area { color: var(--secondary); font-size: 15px; }
+.req-card__amount { display: grid; gap: 5px; font-size: 15px; font-weight: 600; }
+.req-card__amount p { display: flex; align-items: center; gap: 6px; }
+.req-card__group { display: grid; gap: 8px; }
+.req-card__heading { color: var(--lavender); font-size: 12px; font-weight: 600; }
+.req-card .req-choice { padding: 10px 4px; border-color: transparent; }
+.req-card__rows { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.req-card__rows li { display: flex; align-items: flex-start; gap: 10px; }
+.req-card__n {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%;
+  background: var(--lavender); color: var(--midnight); font-size: 11px; font-weight: 700;
+}
+.req-card__when { display: grid; gap: 3px; }
+.req-card__when span { font-size: 15px; font-variant-numeric: tabular-nums; }
+.req-card__when small { color: var(--secondary); font-size: 12px; }
+.req-card__text { color: var(--secondary); font-size: 15px; }
+.req-card > .btn--plain { justify-self: center; }
+
+/* 할 일 상세's 시간 잡기, a row in the tint as iOS's Button in a List, and the words of a 할 일 on hold. */
+.req-find { display: flex; align-items: center; gap: 12px; width: 100%; color: var(--amber); }
+.req-find .row__title { color: var(--amber); }
+.req-hold { color: var(--secondary); }

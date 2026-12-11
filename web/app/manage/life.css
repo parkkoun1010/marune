@@ -1,0 +1,46 @@
+/* 관리 › 보호 일정 and + › 보호 일정 as iOS draws them: LifeFrameListView, LifeFrameEditorView, and the pieces of
+   FirstRunInputComponents.swift (pills, weekday chips, the day groups). Loaded by life.js. */
+
+.life-form { gap: 16px; }
+.life-caption { color: var(--secondary); font-size: 13px; line-height: 1.45; }
+.life-level { display: grid; gap: 8px; }
+.life-row-item__period { color: var(--secondary); font-size: 13px; }
+
+/* FirstRunPillSelector: 고정 and 유동. */
+.life-pills { padding: 0; gap: 6px; background: none; }
+.life-pills .seg__opt { min-height: 40px; border-radius: 12px; background: var(--raised); color: var(--text); font-size: 13px; font-weight: 600; }
+.life-pills .seg__opt[aria-checked='true'] { background: var(--amber-gradient); color: var(--midnight); box-shadow: none; }
+
+/* FirstRunWeekdayChips: a day another row has is off. */
+.life-chips { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
+.life-chip {
+  height: 34px; padding: 0; border: 1px solid transparent; border-radius: 10px; background: var(--raised);
+  color: var(--text); font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.life-chip[aria-pressed='true'] { border-color: color-mix(in srgb, var(--lavender) 50%, transparent); background: color-mix(in srgb, var(--indigo) 90%, transparent); }
+.life-chip:disabled { opacity: 0.34; cursor: default; }
+
+/* FirstRunModePicker: the check before the one picked. */
+.life-pattern .seg__opt { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 44px; border-radius: 13px; font-weight: 600; }
+.life-pattern .seg__opt svg { flex: none; fill: none; stroke: currentColor; stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* The surfaces' switches have no line above them (manage.css draws one between a panel's switches). */
+.sheet .life-form .life-panel > .m-switch { border-top: 0; }
+.life-groups { display: grid; gap: 12px; min-width: 0; }
+.life-row__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
+.life-row__head h3 { font-size: 15px; font-weight: 600; }
+.life-row__delete { min-height: 32px; padding: 0 4px; border: 0; background: none; color: var(--lavender); font-size: 13px; cursor: pointer; }
+.life-divider { height: 1px; margin: 2px 0; border: 0; background: color-mix(in srgb, var(--border) 45%, transparent); }
+.life-warn { color: var(--danger); font-size: 12px; }
+.life-add-row {
+  display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 44px; padding: 11px;
+  border: 1px solid color-mix(in srgb, var(--lavender) 36%, transparent); border-radius: 14px; background: none;
+  color: var(--lavender); font-size: 15px; font-weight: 600; cursor: pointer;
+}
+.life-date { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; color: var(--text); }
+.life-date input { width: auto; flex: none; }
+
+.life-error { display: flex; align-items: flex-start; gap: 6px; color: var(--danger); font-size: 13px; font-weight: 600; }
+.life-error svg { flex: none; margin-top: 1px; }
+.life-delete { width: 100%; min-height: 44px; border: 0; background: none; color: var(--danger); font-size: 15px; font-weight: 600; cursor: pointer; }
+.life-delete:disabled { opacity: 0.45; cursor: default; }

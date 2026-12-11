@@ -128,45 +128,119 @@
 .plan-week__impact { font-size: 17px; font-weight: 600; }
 .plan-week-link { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 12px 16px; border: 0; border-radius: 18px; background: var(--surface); font-weight: 600; cursor: pointer; }
 .plan-week-link svg { fill: none; stroke: var(--secondary); stroke-width: 2; }
-.plan-items { display: grid; gap: 12px; margin-top: 18px; }
-.plan-items > h2 { font-size: 18px; }
-.plan-list { overflow: hidden; border-radius: 22px; border: 1px solid var(--border); background: var(--surface); }
-.plan-list h3 { padding: 10px 16px; background: var(--raised); font-size: 17px; }
-.plan-list__row { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; text-align: left; width: 100%; min-height: 48px; border: 0; padding: 8px 14px; background: transparent; cursor: pointer; }
-.plan-list__row:hover { background: var(--raised); }
-.plan-list__row svg { fill: none; stroke: var(--secondary); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.plan-list__row > svg:last-child { grid-column: 4; }
-.plan-list__row strong { font-size: 16px; font-weight: 600; }
-.plan-list__row small { display: block; color: var(--secondary); font-size: 14px; }
-.plan-list__task { margin-left: 18px; border-top: 1px solid var(--hair); }
 .hint p { font-size: 15px; color: #d9d7ee; }
 
-/* month */
-.month__head { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; color: var(--secondary); font-size: 13px; padding: 4px 0 6px; }
+/* 월, as iOS's MonthCalendarView: the days touch with 0.5 lines between them; a day is its number's 24px circle over room
+   for two rows of 메모 bars, which its week draws over the days (calendar.js monthGrid). */
+.month { margin-inline: calc(8px - var(--pad)); padding: 10px 0; overflow: hidden; touch-action: pan-y pinch-zoom; }
+.month__head { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin-bottom: 6px; text-align: center; color: var(--secondary); font: 600 12px/1.3 var(--sans); }
+/* The 0.5 lines are drawn as inset shadows, which keep one device pixel where a 0.5px border would round up to 1px. */
+.month__pages { box-shadow: inset 0 -0.5px 0 var(--border); }
+.month__week { box-shadow: inset 0 0.5px 0 var(--border); }
 .month__grid, .memo-bars { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
-.month__week { border-top: 1px solid var(--hair); padding: 3px 0; }
 .mday {
-  min-height: 34px; border: 0; padding: 4px 3px; background: transparent; color: var(--text);
-  font: 600 14px/1.4 var(--sans); font-variant-numeric: tabular-nums; cursor: pointer;
+  display: flex; flex-direction: column; align-items: flex-start; min-width: 0; min-height: 78px; padding: 4px; border: 0;
+  background: transparent; color: var(--text); font: 500 12px/1 var(--sans); font-variant-numeric: tabular-nums; cursor: pointer;
 }
-.mday.is-out { opacity: 0.4; }
-.mday.is-today, .year__days .is-today { color: var(--amber); }
-.mday--items { min-height: 48px; display: flex; flex-direction: column; gap: 3px; align-items: stretch; text-align: left; overflow: hidden; }
-.mday__event, .memo-bar { font-size: 11px; line-height: 1.3; border-radius: 4px; padding: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mday__event { background: #2b3253; }
-.mday__more, .memo-bar__more { font-size: 11px; color: var(--secondary); }
-.memo-bars { row-gap: 3px; }
-.week-memos { grid-column: 2 / -1; margin-top: 4px; }
-.week-memos:empty { display: none; }
-.memo-bar { background: rgba(255, 178, 76, 0.13); color: #ffd9a3; border: 1px solid rgba(255, 178, 76, 0.26); text-align: left; cursor: pointer; }
-.memo-bar[data-before='true'] { border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
-.memo-bar[data-after='true'] { border-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.memo-bar__more { border: 0; background: none; min-height: 26px; cursor: pointer; }
-.year { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.year__month { border: 1px solid var(--hair); background: var(--surface); padding: 8px 4px; border-radius: 12px; text-align: left; cursor: pointer; }
-.year__month strong { display: block; color: var(--lavender); padding: 0 4px 4px; font-size: 14px; }
-.year__days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: repeat(6, 1.4em); text-align: center; font: 10px/1.4 var(--sans); font-variant-numeric: tabular-nums; }
-@media (min-width: 760px) {
-  .year { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .year__days, .mday__event, .memo-bar { font-size: 12px; }
+.mday + .mday { box-shadow: inset 0.5px 0 0 var(--border); }
+.month__week.has-more .mday { min-height: 82px; }
+.mday__num { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%; }
+.mday.is-sat .mday__num { color: rgb(115, 168, 255); }
+.mday.is-sun .mday__num { color: rgb(255, 115, 120); }
+.mday.is-out { opacity: 0.62; }
+.mday.is-out .mday__num { color: var(--secondary); }
+.mday.is-today, .mday.is-selected { font-weight: 700; }
+.mday.is-today .mday__num { background: var(--amber); color: var(--midnight); }
+.mday.is-selected { background: rgba(255, 179, 76, 0.12); }
+.mday__more { margin-top: 36px; font-size: 11px; font-weight: 600; line-height: 14px; }
+/* The 메모 bars, as iOS's ScheduleMemoBar: the 메모's colors (calendar.js memoLook), rounded where the 메모 starts or ends
+   and open where it goes on into another week. 주's are 26 high, 5 apart; 월's are 14 high over the days. */
+.memo-bar {
+  position: relative; display: flex; align-items: center; gap: 4px; min-width: 0; margin-inline: 4px; padding: 0 5px;
+  border: 1px solid var(--memo-line); border-radius: 7px; background: var(--memo-fill); color: var(--memo-ink);
+  font: 600 11px/1 var(--sans); text-align: left; white-space: nowrap; cursor: pointer;
 }
+.memo-bar > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.memo-bar svg, .memo-lift svg { flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.memo-bar[data-before='true'] { margin-left: 0; border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.memo-bar[data-after='true'] { margin-right: 0; border-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.memo-bar.is-lifted { opacity: 0.35; }
+.memo-bars { grid-template-rows: repeat(2, 26px); row-gap: 5px; }
+.memo-more { padding-top: 0; color: var(--secondary); font-size: 11px; line-height: 14px; text-align: center; white-space: nowrap; }
+.memo-bars--month { position: absolute; inset: 31px 0 auto; z-index: 1; grid-template-rows: repeat(2, 14px); row-gap: 2px; pointer-events: none; }
+.memo-bars--month .memo-bar { height: 14px; margin-inline: 2px; padding: 0 3px; gap: 2px; border-radius: 4px; font: 400 9px/1 var(--sans); pointer-events: auto; }
+/* A 14px bar is thinner than a finger, so its taps reach above and below it, as iOS's, but not over a day's "+N". */
+.memo-bars--month .memo-bar::after { content: ''; position: absolute; inset: -3px 0 -11px; }
+.memo-bars--month .memo-bar[data-lane='1']::after { inset: -1px 0 -13px; }
+.month__week.has-more .memo-bars--month .memo-bar[data-lane='1']::after { bottom: -3px; }
+/* As on iOS, the week keeps its 메모 row two bars high even with no memo. */
+.week-memos { grid-column: 2 / -1; margin-top: 4px; min-height: 57px; }
+.week-memos__rail { grid-column: 1; margin-top: 4px; }
+/* 월's long press (calendar.js pressMonth): the day held, or the days a lifted 메모 would take, tinted under the days
+   with iOS's amber at 0.32, and the lifted 메모 beside the finger in its own colors with an amber border. */
+.month { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.month__week { position: relative; isolation: isolate; }
+.month__tint { position: absolute; top: 0; bottom: 0; z-index: -1; background: rgba(255, 178, 76, 0.32); pointer-events: none; }
+.memo-lift {
+  position: fixed; z-index: 70; display: flex; align-items: center; gap: 4px; pointer-events: none; padding: 7px 10px;
+  border-radius: 8px; border: 2px solid var(--amber); background: var(--memo-fill); color: var(--memo-ink);
+  font: 600 12px/1.3 var(--sans); white-space: nowrap; box-shadow: 0 3px 16px rgba(0, 0, 0, 0.5);
+}
+
+/* 일정 상세 of a 메모 or an 일정 (event.js openMemoDetail, openEventDetail), after iOS's: the name large, its kind and
+   카테고리 under it, then cards. */
+.block-detail { display: grid; gap: 14px; }
+.block-detail svg { flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.block-detail__head { display: grid; gap: 8px; }
+.block-detail__title {
+  display: flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0; color: var(--text);
+  font: 600 22px/1.3 var(--sans); text-align: left; cursor: pointer;
+}
+.block-detail__title svg { color: var(--secondary); }
+.block-detail__rename { display: grid; gap: 4px; }
+.block-detail__field { font: 600 22px/1.3 var(--sans); }
+.block-detail__controls { display: flex; gap: 8px; }
+.block-detail__card .block-detail__controls { justify-content: space-between; }
+.block-detail__meta { display: flex; align-items: center; gap: 16px; font-size: 15px; color: var(--text); }
+.block-detail__kind { display: inline-flex; align-items: center; gap: 6px; }
+.block-detail__category { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; cursor: pointer; }
+.block-detail__category > svg { color: var(--secondary); }
+.block-detail__category select { position: absolute; inset: 0; width: 100%; opacity: 0; font-size: 16px; cursor: pointer; }
+.block-detail__card { display: grid; gap: 12px; padding: 6px 16px; border-radius: 14px; background: var(--raised); }
+.block-detail__card:has(.pair) { padding: 14px 16px; }
+.block-detail__row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; border: 0; background: none;
+  padding: 0; color: var(--text); font: 16px/1.4 var(--sans); text-align: left;
+}
+button.block-detail__row { cursor: pointer; }
+.block-detail__value { display: inline-flex; align-items: center; gap: 6px; color: var(--amber); text-align: right; }
+/* A value no tap changes reads quiet, as iOS's LabeledContent. */
+.block-detail__plain { color: var(--secondary); text-align: right; overflow-wrap: anywhere; }
+.block-detail__state { display: inline-flex; align-items: center; gap: 8px; }
+
+/* + 일정's question before the save and its saved sheet (event.js showReview, showDone), after iOS's
+   scheduleConflictReview and successView: cards as MaruneSurface, and a 58pt check. */
+.add-review { display: grid; gap: 18px; }
+.add-review__card {
+  display: grid; gap: 10px; padding: 16px; border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-radius: 22px; background: color-mix(in srgb, var(--surface) 92%, transparent);
+}
+.add-review__card--new { gap: 6px; }
+.add-review__label { color: var(--lavender); font-size: 12px; font-weight: 600; }
+.add-review__card--new .add-review__label { color: var(--amber); }
+.add-review__line { font-size: 17px; font-weight: 600; }
+.add-review__time { color: var(--secondary); font-size: 15px; }
+.add-done { display: grid; justify-items: center; gap: 22px; padding: 24px 12px; text-align: center; }
+.add-done__mark { display: grid; place-items: center; width: 58px; height: 58px; border-radius: 50%; background: var(--success); color: var(--midnight); }
+.add-done__mark svg { fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.add-done__title { font: 600 20px/1.3 var(--sans); }
+.add-done__count { font-size: 17px; font-weight: 600; }
+/* 년, as iOS's YearCalendarView: three months across at every width, no cards. */
+.year { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 12px; padding-top: 12px; }
+.year__month { display: grid; gap: 4px; align-content: start; padding: 0; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; }
+.year__month strong { font-size: 15px; font-weight: 600; line-height: 1.3; }
+.year__month.is-now strong { color: var(--amber); }
+.year__days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); row-gap: 1px; text-align: center; font: 500 11px/15px var(--sans); font-variant-numeric: tabular-nums; }
+.year__days > span { min-height: 15px; }
+.year__days .is-weekend { color: var(--secondary); }
+.year__days .is-today { color: var(--midnight); font-weight: 700; background: radial-gradient(circle closest-side, var(--amber) 96%, transparent 100%); }

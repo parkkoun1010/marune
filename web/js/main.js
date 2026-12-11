@@ -6,8 +6,8 @@ import { clock, dueText, duration, hours, makeReport } from '../demo/report.js';
 import { readWeek } from '../demo/week.js?v=20261207-university-task';
 import { siteFunnel } from './funnel.js?v=20261208-web-cta';
 import { bindLaunchSignup } from './launch-notice.js';
-import { SCREENS } from './screens.js?v=20261207-landing';
-import { barRow, drawnBlocks, el, ghostBlocks, proposalBlocks, renderWeek } from './week-view.js?v=20261207-demo-changes';
+import { SCREENS } from './screens.js?v=20261208-usual-term';
+import { barRow, drawnBlocks, el, ghostBlocks, proposalBlocks, renderWeek } from './week-view.js?v=20261208-usual-term';
 
 const $ = (id) => document.getElementById(id);
 
@@ -123,7 +123,7 @@ restLegend.append(restSwatch, document.createTextNode('꼭 쉬는 시간'));
 legend.append(restLegend);
 
 function showUsual() {
-  $('week-title').textContent = '보통 주';
+  $('week-title').textContent = '평소 시간표';
   renderWeek($('week'), drawnBlocks(usualRead.blocks, usualRead), { label: '학생의 예시 시간표. 평일 수업, 과제, 팀 프로젝트, 저녁 운동과 취미.' });
   $('week-note').textContent = `한 주 기준 ${usualReport.bars.map((b) => `${b.name} ${hours(b.usual)}시간`).join(', ')}, 자유 시간 ${hours(usualReport.free.usual)}시간`;
 }
@@ -341,7 +341,7 @@ function renderSheet() {
     details.append(section('이번 주에 남은 계획', ...report.left.map((l) => rowNode({ title: `${l.title} ${duration(l.minutes)}`, detail: l.reason }))));
   }
   const bars = [...report.bars, report.free].map((bar) => barRow(decided ? { ...bar, now: bar.after } : bar));
-  details.append(section('보통 주와 이번 주 비교', ...bars));
+  details.append(section('평소 시간표와 이번 주 비교', ...bars));
 
   if (!ev) return;
   const decide = el('div', 'decide');

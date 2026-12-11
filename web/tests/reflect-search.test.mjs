@@ -1,6 +1,6 @@
 // 검색 (CA-12): every typed word must be in a thing's names, case and width aside; dated things come upcoming-nearest
-// first and past-newest first; 할 일, 프로젝트, and 루틴 rank a title that starts with the query first. Plans pushed out
-// and 보호 일정 are not found. Run from web/: node --test tests/reflect-search.test.mjs
+// first and past-newest first. 할 일, 프로젝트, and 루틴 themselves are not found, as on iOS (D42); plans pushed out and
+// 보호 일정 are not found either. Run from web/: node --test tests/reflect-search.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildIndex, search } from '../app/reflect/logic/search.js';
@@ -16,7 +16,7 @@ test('every word must be in the names: title, project, or 카테고리', () => {
   const index = buildIndex(example(), NOW);
   const found = search(index, '운동 건강', NOW);
   assert.ok(found.upcoming.length > 0 && found.upcoming.every((e) => e.title === '운동'));
-  assert.deepEqual(found.items.map((e) => e.id), ['exercise']);
+  assert.deepEqual(Object.keys(found), ['upcoming', 'past']);
   assert.equal(search(index, '운동 학업', NOW).upcoming.length, 0);
 });
 
@@ -44,7 +44,7 @@ test('a plan pushed out is not found, and 보호 일정 never are', () => {
   const found = search(buildIndex(data, NOW), '운동', NOW);
   assert.ok(!found.upcoming.some((e) => e.id === p.id));
   const sleep = search(buildIndex(data, NOW), '수업', NOW);
-  assert.equal(sleep.upcoming.length + sleep.past.length + sleep.items.length, 0);
+  assert.equal(sleep.upcoming.length + sleep.past.length, 0);
 });
 
 test('a 메모 lasts through its last day', () => {
@@ -55,15 +55,26 @@ test('a 메모 lasts through its last day', () => {
   assert.deepEqual(search(buildIndex(data, at(3, '00:00')), '시험', at(3, '00:00')).past.map((e) => e.id), ['m1']);
 });
 
-test('items rank a title starting with the query, then a title holding it, then another name; open before done', () => {
+test('D42: 할 일, 프로젝트, and 루틴 themselves are not found, only their blocks', () => {
   let data = example();
-  const task = (id, title, extra = {}) => ({ id, title, notes: '', project: null, category: 'study', status: 'todo', critical: false, estimate: 60, due: null, doneAt: null, order: 9, createdAt: '2026-12-01T00:00:00.000Z', ...extra });
-  data = { ...data, tasks: data.tasks.concat([task('t1', '보고서 마감 확인'), task('t2', '최종 보고서'), task('t3', '보고서 초안', { status: 'done' })]) };
-  const items = search(buildIndex(data, NOW), '보고서', NOW).items.map((e) => e.title);
-  // 보고서 정리 (preset, in 팀 프로젝트) and 보고서 마감 확인 start with it; 보고서 초안 does too but is done; 최종 보고서 holds it.
-  assert.deepEqual(items, ['보고서 마감 확인', '보고서 정리', '보고서 초안', '최종 보고서']);
-  // A 카테고리 name finds what is in it, and a title holding more of the words comes first.
-  const study = search(buildIndex(data, NOW), '학업', NOW).items;
-  assert.ok(study.some((e) => e.id === 'team') && study.some((e) => e.id === 't1'));
-  assert.equal(search(buildIndex(data, NOW), '팀 학업', NOW).items[0].id, 'team');
+  const task = { id: 't1', title: '보고서 마감 확인', notes: '', project: null, category: 'study', status: 'todo', critical: false, estimate: 60, due: null, doneAt: null, order: 9, createdAt: '2026-12-01T00:00:00.000Z' };
+  data = { ...data, tasks: data.tasks.concat([task]) };
+  const index = buildIndex(data, NOW);
+  assert.ok(index.every((e) => ['plan', 'event', 'memo'].includes(e.type)));
+  const found = search(index, '보고서', NOW);
+  assert.equal(found.upcoming.length + found.past.length, 0);
+  // 팀 프로젝트's blocks are found by the project's name.
+  assert.ok(search(index, '팀 프로젝트', NOW).upcoming.length > 0);
+});
+
+test('D44: a result shows its kind on its 카테고리 tile, as Today, a placed 할 일 as an 일정 and a 메모 with its note', async () => {
+  const { resultIcon } = await import('../app/reflect/logic/search.js');
+  const { rowIcon } = await import('../app/reflect/logic/today.js');
+  assert.deepEqual(resultIcon({ type: 'event' }, null), rowIcon({ type: 'event' }, null));
+  assert.deepEqual(resultIcon({ type: 'memo' }, '#4C9A6B'), { ...rowIcon({ type: 'event' }, '#4C9A6B'), icon: 'memo' });
+  assert.deepEqual(resultIcon({ type: 'plan', kind: 'routine', source: 'usual' }, null), rowIcon({ type: 'plan', itemKind: 'routine' }, null));
+  assert.deepEqual(resultIcon({ type: 'plan', kind: 'task', source: 'balance' }, null), rowIcon({ type: 'plan', itemKind: 'task' }, null));
+  assert.deepEqual(resultIcon({ type: 'plan', kind: 'task', source: 'user' }, null), rowIcon({ type: 'event' }, null));
+  const index = buildIndex(example(), NOW);
+  assert.ok(index.filter((e) => e.type === 'plan').every((e) => typeof e.source === 'string'));
 });

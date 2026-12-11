@@ -45,10 +45,10 @@ test('a backup that is not whole and right is refused with a reason, field by fi
   const broken = (edit) => { const doc = structuredClone(good); edit(doc); return parseBackup(JSON.stringify(doc)); };
   assert.equal(parseBackup('not json').ok, false);
   assert.equal(broken((d) => { d.app = 'something-else'; }).ok, false);
-  assert.match(broken((d) => { d.schema = SCHEMA + 1; }).error, /최신 버전/);
+  assert.match(broken((d) => { d.schema = SCHEMA + 1; }).error, /이 앱 버전에서 지원하지 않는 백업이에요/);
   assert.match(broken((d) => { d.data.categories[0].color = 'blue'; }).error, /카테고리 목록의 1번째/);
-  assert.match(broken((d) => { d.data.slots[3].days = [7]; }).error, /보통 주 칸 목록의 4번째/);
-  assert.match(broken((d) => { d.data.slots[0].end = d.data.slots[0].start; }).error, /보통 주 칸 목록의 1번째/);
+  assert.match(broken((d) => { d.data.slots[3].days = [7]; }).error, /평소 시간표 칸 목록의 4번째/);
+  assert.match(broken((d) => { d.data.slots[0].end = d.data.slots[0].start; }).error, /평소 시간표 칸 목록의 1번째/);
   assert.match(broken((d) => { d.data.tasks.push(structuredClone(d.data.tasks[0])); }).error, /중복 항목/);
   assert.match(broken((d) => { d.data.weeks[0].plans[0].state = 'gone'; }).error, /주 목록의 1번째/);
   // A reference to an item the file lacks is kept; it reads as none.

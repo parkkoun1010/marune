@@ -59,6 +59,32 @@ export function label(period, nowStamp) {
   return `${monthDay(period.start)}–${sameMonth ? `${Number(last.slice(8, 10))}일` : monthDay(last)}`;
 }
 
+/** The period line under the stepper: its name, and ' · 진행 중' while it holds now (ReviewPeriodLabel). */
+export function periodText(period, nowStamp) {
+  return `${label(period, nowStamp)}${span(period, nowStamp).current ? ' · 진행 중' : ''}`;
+}
+
+const STEPS = { week: '주', month: '달', quarter: '분기', half: '반기', year: '해' };
+
+/** What the ‹ and › buttons say to a screen reader. */
+export const arrowNames = (unit) => [`이전 ${STEPS[unit]}`, `다음 ${STEPS[unit]}`];
+
+/**
+ * Where › goes from `period`: the nearest later period one of `spans` reaches, before the one that holds now; else
+ * straight to the one that holds now.
+ */
+export function nextWith(period, spans, nowStamp) {
+  const current = periodOf(period.unit, nowStamp.slice(0, 10));
+  let best = null;
+  for (const s of spans) {
+    if (s.end <= `${period.end}T00:00`) continue;
+    const first = s.start.slice(0, 10) > period.end ? s.start.slice(0, 10) : period.end;
+    const p = periodOf(period.unit, first);
+    if (p.start < current.start && (!best || p.start < best.start)) best = p;
+  }
+  return best ?? current;
+}
+
 /**
  * The nearest period before `period` that one of `spans` ([{ start, end }] stamps) reaches, or null: ‹ goes back only
  * to periods with something in them. A span belongs to every period it overlaps.

@@ -1,27 +1,22 @@
-// Stamping on open: a week gets its plans from the 보통 주 the first time it is opened (this week at every start,
-// a later week when Today shows it). Past weeks are never stamped after the fact.
+// Stamping, as iOS's stampUsualWeek: this week gets the stamps it lacks from the 보통 주 in force each day at every
+// start and every return to the app. No other week is stamped by being looked at.
 
 import { mondayOf } from '../core/time.js';
-import { stampWeek } from '../core/week.js';
+import { thisWeekDoc } from '../core/week.js';
 import { now } from './clock.js';
 import { store } from './store.js';
 
-/** The stored week, stamped now if it is this week or later and has not been stamped; null for an unstamped past week. */
-export async function ensureWeek(week, { onStamped } = {}) {
+/** The stored week `week`, or null; this week is first given the stamps it lacks. */
+export async function ensureWeek(week) {
   const scope = store.scope;
-  while (scope === store.scope) {
+  // The store takes no change while a restore waits or in 안전 모드.
+  while (week === mondayOf(now()) && scope === store.scope && !store.restorePending && !store.safeMode) {
     const data = store.data;
-    const have = store.find('weeks', week);
-    if (have) return have;
-    if (week < mondayOf(now()) || !data.slots.length) return null;
-    const doc = stampWeek(data, week);
+    const doc = thisWeekDoc(data, week, now());
+    if (!doc) break;
     await store.write({ put: { weeks: [doc] } }, { expectedData: data });
-    // A concurrent first visit may already have stamped and edited this week.
-    if (store.find('weeks', week) === doc) {
-      onStamped?.();
-      return doc;
-    }
+    // Another write may have come first; then the week is read again.
+    if (store.find('weeks', week) === doc) return doc;
   }
-  return null;
+  return scope === store.scope ? store.find('weeks', week) ?? null : null;
 }
-

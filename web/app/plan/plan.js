@@ -1,32 +1,51 @@
 // Today owns the calendar. Plan uses the same saved week to review and adjust plans.
 
-import { itemOf, topCategory } from '../../core/model.js';
-import { placePlan } from '../../core/manual-plan.js';
-import { stepDate } from '../../core/calendar.js';
-import { DAY, DAY_NAMES, dateKey, daysBetween, dayKey, duration, mondayOf, monthDay, nowIn, stamp } from '../../core/time.js';
+import { clampZoom } from '../../core/calendar-layout.js';
+import { shiftMemo } from '../../core/calendar.js';
+import { addDays, dateKey, daysBetween, dayKey, mondayOf, parseStamp } from '../../core/time.js';
 import { makeReport } from '../../core/replan.js';
-import { eventPieces, lifePieces, lifeUnder, readWeek, refillWeek, saveEvent, usualChanged } from '../../core/week.js';
+import { readWeek } from '../../core/week.js';
 import { now } from '../clock.js';
-import { timeGrid } from '../grid.js';
+import { dayTimeline, putDown, weekTimeline } from '../grid.js';
 import { categoryLook } from '../manage/logic.js';
+import { blockRows } from '../reflect/logic/today.js';
+import { recordMark } from '../reflect/mark.js';
 import { renderDayList } from '../reflect/today.js';
 import { currentTab, go, openItem, refresh } from '../shell.js';
 import { store } from '../store.js';
-import { ask, button, dateInput, field, h, iconButton, josa, openSheet, over, segmented, svg, toast } from '../ui.js';
+import { ask, button, h, iconButton, notice, openDatePicker, segmented } from '../ui.js';
 import { ensureWeek } from '../weeks.js';
-import { dayMemoLane, memoBars, monthGrid, yearGrid } from './calendar.js';
-import { renderBalanceCard } from './replan.js';
+import { dayLabel, dayMemoLane, memoBars, monthGrid, yearGrid } from './calendar.js';
+import { blockMenu, blockTimes, cancelBlock, dropBlock, duplicateBlock, noticeText } from './logic/drag.js';
+import { overlapText } from './logic/event.js';
+import { dateTitle, goToday, heading, initialHour, pickDate, setMode, step, timelineDays, weekdayLabel } from './logic/timeline.js';
 
-/** The selected day stays the same when switching calendar views. */
-export const view = { week: null, day: 0, mode: 'day', scrolled: null, expandedMemoDate: null };
+/**
+ * Where Today's calendar is: the chosen date (`week`, and `day` from 0 for Monday), which stays when the view changes;
+ * the month 월 and 년 show (`month`, 'YYYY-MM', null for the chosen date's); and the minute at the top of 일 and of 주
+ * (`dayTop`, `weekTop`), null until a day or a week first opens.
+ */
+export const view = { week: null, day: 0, mode: 'day', month: null, dayTop: null, weekTop: null, expandedMemoDate: null, today: null };
 
 export async function showWeek(week, day = null) {
   const today = now();
   view.week = week;
   view.day = day ?? (mondayOf(today) === week ? (today.getDay() + 6) % 7 : 0);
-  view.scrolled = null;
   refresh();
   await ensureWeek(week);
+}
+
+/** Where the calendar is, as logic/timeline.js moves it. */
+function position() {
+  const date = dayKey(view.week, view.day);
+  return { date, month: view.month ?? date.slice(0, 7), mode: view.mode };
+}
+
+/** Puts the calendar at `pos`. 주 that opens again where it was scrolled to the top opens at a day's first hour (T21). */
+function show(pos) {
+  if (pos.mode === 'week' && view.mode !== 'week' && !(view.weekTop > 0)) view.weekTop = null;
+  view.month = pos.month;
+  return showDate(pos.date, pos.mode);
 }
 
 function showDate(date, mode) {
@@ -34,7 +53,7 @@ function showDate(date, mode) {
   const day = daysBetween(week, date);
   view.mode = mode;
   if (mode === 'day' || mode === 'week') return showWeek(week, day);
-  Object.assign(view, { week, day, scrolled: null });
+  Object.assign(view, { week, day });
   refresh();
 }
 
@@ -43,33 +62,25 @@ export function openCalendarDate(date) {
   if (currentTab() !== 'today') go('today');
 }
 
-function jumpToDate(date, mode) {
-  let selected = date;
-  openSheet({ title: '날짜로 이동', render(body, close) {
-    const input = dateInput({ value: date, onChange: (value) => { selected = value; } });
-    body.append(field('날짜', input), h('div', { class: 'actions' }, button('이동', () => {
-      if (!input.reportValidity() || !selected) return;
-      close();
-      showDate(selected, mode);
-    }, { kind: 'primary', wide: true })));
-  } });
+/**
+ * On coming back to Today from another tab or the app (shell.js onReturn): when the day turned while 일 showed the day
+ * that was today, it shows the new today, and any other date stays, as iOS's readAgain (T69).
+ */
+export function followToday() {
+  const today = dateKey(now());
+  if (!view.week || view.today === today) return;
+  const followed = view.mode === 'day' && dayKey(view.week, view.day) === view.today;
+  view.today = today;
+  if (followed) void showDate(today, 'day');
 }
 
 let memo = { key: null, report: null };
 
 /** The week's 이번 주 맞추기 report, made again only when something it reads has changed. */
-function weekReport(data, doc, nowMinute) {
+export function weekReport(data, doc, nowMinute) {
   const key = [doc, data.events, data.records, data.tasks, data.slots, data.routines, data.projects, data.categories, data.life, nowMinute];
   if (!memo.key || key.some((k, i) => k !== memo.key[i])) memo = { key, report: makeReport(readWeek(data, doc, nowMinute)) };
   return memo.report;
-}
-
-function weekTitle(week) {
-  const diff = daysBetween(mondayOf(now()), week) / 7;
-  if (diff === 0) return '이번 주';
-  if (diff === 1) return '다음 주';
-  if (diff === -1) return '지난주';
-  return `${monthDay(week)} 주`;
 }
 
 export const nowStamp = () => {
@@ -77,86 +88,73 @@ export const nowStamp = () => {
   return `${dateKey(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 
-export async function writePlan(patch, moving) {
-  const label = moving ? '계획 옮기기' : '시간 잡기';
-  const summary = moving ? '계획 이동 완료' : '달력에 계획 추가 완료';
-  await store.write(patch, { undo: label, log: { kind: 'schedule', summary } });
-  toast(moving ? '계획을 옮겼어요.' : '달력에 계획을 추가했어요.', { label: '되돌리기', run: undoLast });
+let shownShape = null;
+
+/** A 메모 dragged `days` on 월. iOS's notice names it and its first day, with 되돌리기; failing, iOS's words (T56). */
+async function moveMemo(memo, days) {
+  const moved = shiftMemo(memo, days);
+  const id = await store.write({ put: { memos: [moved] } }, { undo: '메모 옮기기', log: { kind: 'schedule', summary: '메모 이동 완료' } }).catch(() => null);
+  if (!id) { notice('날짜를 바꾸지 못했어요. 다시 시도해 주세요.'); return; }
+  notice(`${moved.title}, ${dayLabel(moved.start)}`, () => undoTo(id));
 }
 
-/** The category color of a plan's item, and whether it is a routine. */
-function look(data, key) {
-  const found = itemOf(data, key);
-  if (!found) return null;
-  const { kind, item } = found;
-  const catKey = kind === 'task' && item.project ? data.projects.find((p) => p.key === item.project)?.category : item.category;
-  const cat = data.categories.find((c) => c.key === catKey);
-  const top = cat?.parent ? data.categories.find((c) => c.key === cat.parent) : cat;
-  return { title: item.title, kind, color: top?.color ?? null };
+/**
+ * What 일 and 주 edit through (grid.js), as iOS's CalendarGridEditing (CA-11): each change is written at once, and the
+ * notice at the bottom says what it did, with 되돌리기 (T53, T54).
+ */
+const edit = {
+  times: (ref) => blockTimes(store.data, ref),
+  // A long press's hour opens + 일정 there, its name to type (T39, A6).
+  create: (interval) => openItem('event', null, { date: interval.start.slice(0, 10), start: parseStamp(interval.start).minute }),
+  save: saveDrop,
+  duplicate: duplicateLifted,
+  cancel: cancelLifted,
+};
+
+/**
+ * A lifted block let go at `times`, as iOS's ScheduleBlockTimeChange with .allow: nothing under it is refused, asked
+ * about, pushed out, or given back (T48–T50), but a fixed 보호 일정 is asked about once (T51); refused, iOS's words
+ * (T56). Resolves where the block now stands, or null for it to go back.
+ */
+async function saveDrop(lifted, times) {
+  let out = dropBlock(store.data, lifted.ref, times, nowStamp());
+  if (out.review) {
+    if (!(await ask({ title: '보호 일정과 겹쳐요', text: overlapText(out.review), confirm: '바꾸기', cancel: '취소' }))) return null;
+    out = dropBlock(store.data, lifted.ref, times, nowStamp(), out.review);
+  }
+  if (out.refusal) { notice(out.refusal); return null; }
+  const event = lifted.ref.kind === 'event';
+  const id = await store.write(out.patch, { undo: event ? '일정 옮기기' : '계획 옮기기',
+    log: { kind: 'schedule', summary: event ? '일정 이동 완료' : '계획 이동 완료' } }).catch(() => null);
+  if (!id) { notice('시간을 바꾸지 못했어요. 다시 시도해 주세요.'); return null; }
+  notice(noticeText(lifted.block.title, times, lifted.stored), () => undoTo(id));
+  return { ref: { kind: lifted.ref.kind, id: out.id }, interval: times };
 }
 
-const span = (a, z) => `${String(Math.trunc(a / 60)).padStart(2, '0')}:${String(a % 60).padStart(2, '0')}–${String(Math.trunc(z / 60)).padStart(2, '0')}:${String(z % 60).padStart(2, '0')}`;
-
-/** The week's blocks as the grid draws them. */
-function gridBlocks(data, doc, week) {
-  const nowMin = nowIn(week, now());
-  const read = doc ? readWeek(data, doc, nowMin) : null;
-  const records = new Map(data.records.map((r) => [r.id, r]));
-  const out = [];
-  for (const b of read?.blocks ?? []) {
-    const base = { day: b.day, start: b.start, end: b.end };
-    if (b.kind === 'free') out.push({ ...base, kind: b.protected ? 'rest' : 'free', title: b.protected ? '꼭 쉬는 시간' : '자유' });
-    else if (b.kind === 'buffer') out.push({ ...base, kind: 'buffer', title: '완충' });
-  }
-  for (const f of lifePieces(data, week)) {
-    out.push({ ...f, kind: 'life', color: categoryLook(data, f.category).color, detail: span(f.start, f.end),
-      onClick: () => openItem('life', f.id) });
-  }
-  for (const p of doc?.plans ?? []) {
-    const l = look(data, p.item);
-    if (!l) continue;
-    const base = { day: p.day, start: p.start, end: p.end, title: l.title, detail: span(p.start, p.end), color: l.color, onClick: () => openItem('plan', p.id) };
-    const movable = p.state === 'planned' && p.day * DAY + p.start > nowMin && !records.has(`rec:block:${p.id}`);
-    if (p.state === 'pushed') out.push({ ...base, kind: 'ghost', detail: null, label: `${l.title}, 빠진 계획` });
-    if (p.state !== 'planned') continue;
-    const record = records.get(`rec:block:${p.id}`);
-    const fill = over(l.color, l.kind === 'routine' ? 0.52 : 0.8);
-    const kind = record?.status === 'missed' ? 'missed' : p.source === 'balance' || p.source === 'deadline' ? 'applied' : l.kind === 'routine' ? 'routine' : 'project';
-    out.push({ ...base, kind: `${kind}${record?.status === 'done' ? ' blk--done' : ''}`, fill, drag: movable ? { kind: 'plan', id: p.id } : null });
-  }
-  for (const e of eventPieces(data, week)) {
-    const whole = data.events.find((x) => x.id === e.id);
-    const movable = whole.start.slice(0, 10) === whole.end.slice(0, 10) && e.day * DAY + e.start > nowMin;
-    const color = data.categories.find((c) => c.key === topCategory(data, e.category) && !c.archived)?.color;
-    out.push({ day: e.day, start: e.start, end: e.end, kind: 'event', title: e.title, detail: span(e.start, e.end),
-      color, fill: color ? over(color, 0.3) : null, onClick: () => openItem('event', e.id), drag: movable ? { kind: 'event', id: e.id } : null });
-  }
-  return out;
+/** 복제 from the menu (T46): the same 일정 again at its time; the notice can take it back. Resolves the copy's ref. */
+async function duplicateLifted(lifted) {
+  const out = duplicateBlock(store.data, lifted.ref);
+  const id = out && await store.write(out.patch, { undo: '일정 복제', log: { kind: 'schedule', summary: '일정 복제 완료' } }).catch(() => null);
+  if (!id) { notice('복제하지 못했어요. 다시 시도해 주세요.'); return null; }
+  notice(`${lifted.block.title} 복제함`, () => undoTo(id));
+  return out.ref;
 }
 
-/** A block dropped at `day` and `start` of `week`: an 일정 moves with its push-out, a plan moves and is pinned (CA-11). */
-async function moveBlock(block, day, start, week) {
-  const data = store.data;
-  const length = block.end - block.start;
-  const from = stamp(dayKey(week, day), start), to = stamp(dayKey(week, day), start + length);
-  if (from <= nowStamp()) { toast('지난 시간으로 옮길 수 없어요.'); refresh(); return; }
-  if (block.drag.kind === 'event') {
-    const event = data.events.find((e) => e.id === block.drag.id);
-    if (!event || event.start <= nowStamp()) { refresh(); return; }
-    const moved = { ...event, start: from, end: to };
-    const protectedTimes = lifeUnder(data, moved);
-    if (protectedTimes.length && !(await ask({ title: '보호 일정과 겹침', text: `${protectedTimes.join(', ')} 시간대와 겹쳐요. 이대로 옮길까요?`, confirm: '옮기기' }))) return;
-    if (store.data.events.find((e) => e.id === event.id) !== event || from <= nowStamp()) { refresh(); return; }
-    const out = saveEvent(store.data, moved, nowStamp());
-    if (out.error) { toast(`${out.with.title}${josa(out.with.title, '과/와')} 시간이 겹쳐요.`); refresh(); return; }
-    await store.write(out.patch, { undo: '일정 옮기기', log: { kind: 'schedule', summary: `일정 이동 완료${out.pushed.length ? `, 계획 ${out.pushed.length}개 제외` : ''}` } });
-    const notes = [out.pushed.length ? `계획 ${out.pushed.length}개가 빠졌어요.` : '', out.restored.length ? `계획 ${out.restored.length}개가 돌아왔어요.` : ''].filter(Boolean).join(' ');
-    toast(`일정을 옮겼어요.${notes ? ` ${notes}` : ''}`, { label: '되돌리기', run: undoLast });
-    return;
-  }
-  const result = placePlan(store.data, { id: block.drag.id, date: dayKey(week, day), start, end: start + length }, nowStamp());
-  if (!result.patch) { toast(result.error); refresh(); return; }
-  await writePlan(result.patch, true);
+/** 삭제 or 계획 취소 from the menu (T46), asked first in iOS's words; done, nothing more is said. */
+async function cancelLifted(lifted) {
+  const choices = blockMenu(lifted.block);
+  if (!(await ask({ title: choices.question, confirm: choices.cancel, cancel: '닫기', danger: true }))) return false;
+  const out = cancelBlock(store.data, lifted.ref, nowStamp());
+  const id = out && await store.write(out.patch, { undo: out.undo, log: { kind: 'schedule', summary: out.summary } }).catch(() => null);
+  if (!id) notice('지우지 못했어요. 다시 시도해 주세요.');
+  return Boolean(id);
+}
+
+/** 되돌리기 on the notice, as iOS's undoLast: the write `id` is taken back without a word, or iOS's words say it could not be (T55). */
+async function undoTo(id) {
+  putDown();
+  const out = await store.undo(id).catch(() => ({ ok: false }));
+  if (!out.ok) notice('되돌리지 못했어요. 그사이 일정이 바뀌었어요.');
 }
 
 export function renderTodayCalendar({ header, root }) {
@@ -166,130 +164,109 @@ export function renderTodayCalendar({ header, root }) {
   if (!view.week) {
     view.week = mondayOf(today);
     view.day = (today.getDay() + 6) % 7;
+    view.today = todayKey;
   }
-  const mode = view.mode;
-  const week = view.week;
-  const doc = store.find('weeks', week);
-  const thisWeek = mondayOf(today);
-  const todayIndex = thisWeek === week ? (today.getDay() + 6) % 7 : -1;
-
-  const date = dayKey(week, view.day);
+  const pos = position();
+  const { mode, date } = pos;
   if (view.expandedMemoDate !== date) view.expandedMemoDate = null;
-  const month = date.slice(0, 7);
-  const [year, monthNumber, dayNumber] = date.split('-').map(Number);
-  const titles = { day: `${monthNumber}월 ${dayNumber}일 ${DAY_NAMES[view.day]}`,
-    week: `${monthDay(week)}–${monthDay(dayKey(week, 6))}`, month: `${year}년 ${monthNumber}월`, year: `${year}년` };
-  const unit = { day: '날', week: '주', month: '달', year: '해' }[mode];
-  const step = (n) => showDate(stepDate(date, mode, n), mode);
-  const selectDay = (key) => showDate(key, 'day');
+  const { title, unit, holdsToday } = heading(pos, todayKey);
   const openMemo = (id) => openItem('memo', id);
   const list = store.settings.todayStyle === 'list';
-  const includesToday = { day: date === todayKey, week: week === thisWeek,
-    month: month === todayKey.slice(0, 7), year: year === today.getFullYear() }[mode];
+  // Another view puts a lifted block down, as iOS's calendar does when its mode changes.
+  const shape = mode === 'day' && list ? 'list' : mode;
+  if (shape !== shownShape) putDown();
+  shownShape = shape;
   header.append(h('span', { class: 'bar__spacer' }), h('div', { class: 'calendar-tools' },
-    mode === 'day' ? iconButton(list ? 'timeline' : 'list', list ? '시간표로 보기' : '목록으로 보기',
-      () => store.setSettings({ todayStyle: list ? 'timeline' : 'list' })) : null,
-    iconButton('search', '일정 검색', () => openItem('search'))));
+    mode === 'day' ? iconButton(list ? 'timeline' : 'list', list ? '시간표로 보기' : '목록으로 보기', () => {
+      // Back from the list, the hours open anew where a day first opens, as iOS's do (T21).
+      if (list) Object.assign(view, { dayTop: null, weekTop: null });
+      store.setSettings({ todayStyle: list ? 'timeline' : 'list' });
+    }) : null,
+    iconButton('search', '검색', () => openItem('search'))));
 
+  // The title opens a date picker that moves the calendar at each pick (T5); ‹ › and 오늘 move as iOS's (T6, T7).
+  const titleButton = button(title, () => openDatePicker(titleButton, { value: position().date, today: todayKey, label: '날짜 선택',
+    onPick: (key) => show(pickDate(position(), key)) }), { kind: 'plain' });
+  titleButton.setAttribute('aria-description', '두 번 탭하면 날짜 선택기가 열려요');
   root.append(h('header', { class: 'calendar-heading' }, h('div', { class: 'calendar-nav' },
-    h('h1', { class: 'calendar-nav__date' }, button(titles[mode], () => jumpToDate(date, mode), { kind: 'plain', label: `${titles[mode]}, 날짜로 이동` })),
-    includesToday ? null : button('오늘', () => showDate(todayKey, mode), { kind: 'plain', small: true }),
-    iconButton('back', `이전 ${unit}`, () => step(-1)),
-    iconButton('next', `다음 ${unit}`, () => step(1))),
+    h('h1', { class: 'calendar-nav__date' }, titleButton),
+    holdsToday ? null : button('오늘', () => show(goToday(pos, todayKey)), { kind: 'plain', small: true }),
+    iconButton('back', `이전 ${unit}`, () => show(step(pos, -1))),
+    iconButton('next', `다음 ${unit}`, () => show(step(pos, 1)))),
   h('div', { class: 'modes' }, segmented({
-    options: [['day', '일'], ['week', '주'], ['month', '월'], ['year', '년']], value: mode, label: '달력 보기',
-    onChange: (value) => showDate(date, value),
+    options: [['day', '일'], ['week', '주'], ['month', '월'], ['year', '년']], value: mode, label: '보기',
+    onChange: (value) => show(setMode(pos, value)),
   }))));
-  if (mode === 'month') { root.append(monthGrid(data, month, todayKey, selectDay, openMemo)); return; }
-  if (mode === 'year') { root.append(yearGrid(year, todayKey, (key) => showDate(key, 'month'))); return; }
+  if (mode === 'month') {
+    root.append(monthGrid(data, pos.month, todayKey, (key) => show({ ...pos, date: key, mode: 'day' }), openMemo,
+      (key) => openItem('memo', null, { date: key }), moveMemo, { selected: date, step: (n) => show(step(position(), n)) }));
+    return;
+  }
+  if (mode === 'year') {
+    root.append(yearGrid(Number(pos.month.slice(0, 4)), todayKey, (key) => show({ ...pos, month: key.slice(0, 7), mode: 'month' })));
+    return;
+  }
   if (mode === 'day' && list) { renderDayList(root, date); return; }
   homeHint(root);
 
-  // Memos of the day, or of the week.
-  const days = mode === 'day' ? [view.day] : [0, 1, 2, 3, 4, 5, 6];
-  const memos = data.memos.filter((m) => days.some((d) => m.start <= dayKey(week, d) && dayKey(week, d) <= m.end));
-  const expanded = view.expandedMemoDate === date;
-  const memoLane = mode === 'day' && memos.length ? dayMemoLane(
-    memos.map((item) => ({ ...item, color: categoryLook(data, item.category).color })), expanded, () => {
-      view.expandedMemoDate = expanded ? null : date;
-      refresh();
-      requestAnimationFrame(() => root.querySelector('.day-memo-toggle button')?.focus({ preventScroll: true }));
-    }, openMemo) : null;
-
-  const heads = mode === 'week' ? days.map((d) => ({
-    text: DAY_NAMES[d][0], sub: String(Number(dayKey(week, d).slice(8))), today: d === todayIndex,
-    onClick: () => selectDay(dayKey(week, d)),
-  })) : null;
-  const grid = timeGrid({
-    days, heads, blocks: gridBlocks(data, doc, week),
-    lane: mode === 'week' && memos.length ? h('div', { class: 'week-memos' }, memoBars(memos, week, selectDay, openMemo)) : null,
-    now: todayIndex >= 0 ? { day: todayIndex, minute: today.getHours() * 60 + today.getMinutes() } : null,
-    onEmpty: (d, minute) => openItem('event', null, { date: dayKey(week, d), start: minute }),
-    onMove: (block, d, start) => moveBlock(block, d, start, week),
-    label: `${weekTitle(week)} 시간표`,
-  });
-  const viewport = h('div', { class: 'calendar-scroll', tabindex: 0, 'aria-label': '시간표 스크롤' }, grid);
-  root.append(h('div', { class: 'calendar-timeline' }, memoLane, viewport));
-  const available = innerHeight - viewport.getBoundingClientRect().top - scrollY - document.getElementById('tabbar').offsetHeight;
-  viewport.style.height = `${Math.max(250, available - 8)}px`;
-
-  // First look at a day or week starts at the morning, or an hour before now this week.
-  const key = `${week}:${mode}:${mode === 'day' ? view.day : ''}`;
-  const savedScroll = view.scrolled?.key === key ? view.scrolled.top : null;
-  const minute = todayIndex >= 0 && (mode === 'week' || todayIndex === view.day) ? Math.max(0, today.getHours() * 60 - 60) : 7 * 60;
-  viewport.scrollTop = savedScroll ?? minute / DAY * grid.querySelector('.grid__body').offsetHeight;
-  viewport.addEventListener('scroll', () => { if (viewport.isConnected) view.scrolled = { key, top: viewport.scrollTop }; });
-}
-
-export function renderPlan({ root }) {
-  const data = store.data;
-  const today = now();
-  const week = mondayOf(today);
-  const doc = store.find('weeks', week);
-  root.append(h('h1', { class: 'display-title plan-title' }, 'Plan'));
-
-  const minute = nowIn(week, today);
-  const report = doc?.usual.slots.length ? weekReport(data, doc, minute) : null;
-  const hasBaseline = data.slots.length > 0;
-  const changed = doc && usualChanged(data, doc);
-  if (report) root.append(renderBalanceCard(data, week, report));
-  const list = weeklyItems(data, doc);
-  if (list) root.append(list);
-  if (!report || changed) root.append(h('section', { class: 'plan-week plan-week--setup' },
-    h('h2', null, '이번 주'),
-    !hasBaseline ? h('p', { class: 'note' }, '보통 주에 반복할 시간을 먼저 등록하세요.') : null,
-    hasBaseline && !doc ? button('이번 주 채우기', () => ensureWeek(week), { kind: 'primary', wide: true }) : null,
-    hasBaseline && changed ? button('이번 주 다시 채우기', () => refill(doc), { kind: 'quiet', wide: true }) : null,
-    !hasBaseline ? button('일정 계획하기', () => openItem('usualWeek'), { kind: 'primary', wide: true }) : null));
-}
-
-function weeklyItems(data, doc) {
-  if (!doc) return null;
-  const counts = new Map();
-  for (const plan of doc.plans) {
-    if (plan.state === 'planned') counts.set(plan.item, (counts.get(plan.item) ?? 0) + 1);
-  }
-  const activeProjects = data.projects.filter((p) => !p.archived && ['focus', 'maintain'].includes(p.status));
-  const itemRow = (icon, title, detail, fact, open) => h('button', { type: 'button', class: 'plan-list__row', onclick: open },
-    svg(icon, 17), h('span', null, h('strong', null, title), detail ? h('small', null, detail) : null),
-    fact ? h('small', { class: 'plan-list__fact' }, fact) : null, svg('next', 14));
-  const projectRows = (project) => {
-    const tasks = data.tasks.filter((task) => task.project === project.key && task.status !== 'done' && task.status !== 'hold');
-    return [itemRow('project', project.title, null, tasks.length ? `할 일 ${tasks.length}개` : null, () => openItem('project', project.key)),
-      ...tasks.map((task) => h('div', { class: 'plan-list__task' }, itemRow('task', task.title,
-        task.due ? `${monthDay(task.due.slice(0, 10))}까지` : null,
-        task.estimate ? `예상 ${duration(task.estimate)}` : null, () => openItem('task', task.id))))];
+  const nowS = nowStamp();
+  const wrap = h('div', { class: 'calendar-timeline' });
+  root.append(wrap);
+  // The hours take the screen from where they start (`top`) down to the tab bar.
+  const fit = (top) => Math.max(250, innerHeight - top - scrollY - document.getElementById('tabbar').offsetHeight - 8);
+  const common = {
+    date, today: todayKey, now: today.getHours() * 60 + today.getMinutes(), zoom: clampZoom(store.settings.calendarZoom),
+    edit, onBlock: (b) => openItem(b.ref.kind, b.ref.id),
+    onPeek: (key) => { titleButton.textContent = heading({ ...pos, date: key }, todayKey).title; }, onZoom: keepZoom,
   };
-  const groups = [['focus', '집중'], ['maintain', '유지']].map(([level, label]) => {
-    const projects = activeProjects.filter((p) => p.status === level);
-    const routines = data.routines.filter((r) => !r.archived && r.level === level
-      && (!r.project || activeProjects.some((p) => p.key === r.project)));
-    if (!projects.length && !routines.length) return null;
-    return h('section', { class: 'plan-list', 'aria-label': label }, h('h3', null, label), projects.flatMap(projectRows),
-      routines.map((routine) => itemRow('routine', routine.title, counts.get(routine.key) ? `이번 주 ${counts.get(routine.key)}회 배치` : null,
-        routine.weeklyTarget ? `주 ${routine.weeklyTarget}회` : null, () => openItem('routine', routine.key))));
-  }).filter(Boolean);
-  return groups.length ? h('section', { class: 'plan-items' }, h('h2', null, '이번 주'), groups) : null;
+  let hours, shown;
+  if (mode === 'day') {
+    // The day's 메모 over its hours (DayAllDayLane), and two days either side of it to swipe to (T22).
+    const memos = data.memos.filter((m) => m.start <= date && date <= m.end);
+    const expanded = view.expandedMemoDate === date;
+    if (memos.length) {
+      wrap.append(dayMemoLane(memos.map((item) => ({ ...item, color: categoryLook(data, item.category).color })), expanded, () => {
+        view.expandedMemoDate = expanded ? null : date;
+        refresh();
+        requestAnimationFrame(() => root.querySelector('.day-memo-toggle button')?.focus({ preventScroll: true }));
+      }, openMemo));
+    }
+    shown = [-2, -1, 0, 1, 2].map((n) => addDays(date, n));
+    const days = timelineDays(data, shown, nowS);
+    // 일 takes each block's record from a mark at its top right, as iOS's time grid (T26).
+    const rows = new Map();
+    const rowsOf = (key) => rows.get(key) ?? rows.set(key, new Map(blockRows(data, key, nowS).map((r) => [r.id, r]))).get(key);
+    view.dayTop ??= initialHour(date, nowS, days.get(date).blocks) * 60;
+    hours = dayTimeline(wrap, { ...common, dates: shown, days, dayOf: (key) => timelineDays(data, [key], nowS).get(key),
+      top: view.dayTop, height: fit(wrap.getBoundingClientRect().bottom),
+      mark: (b, height) => (rowsOf(b.date).has(b.id) ? recordMark(rowsOf(b.date).get(b.id), { height }) : null),
+      onBand: (band) => openItem('life', band.id), onTurn: (key) => showDate(key, 'day'), onTop: (top) => { view.dayTop = top; } });
+  } else {
+    // Five weeks of days, from two weeks before the chosen date's, the chosen date first (T57, T58).
+    const first = addDays(mondayOf(date), -14);
+    const dates = Array.from({ length: 35 }, (_, i) => addDays(first, i));
+    const days = timelineDays(data, dates, nowS);
+    const memos = data.memos.filter((m) => m.start <= dates[34] && m.end >= first);
+    view.weekTop ??= initialHour(date, nowS, days.get(date).blocks) * 60;
+    hours = weekTimeline(wrap, { ...common, dates, days, top: view.weekTop, height: fit(wrap.getBoundingClientRect().bottom),
+      heads: dates.map((key) => {
+        const count = memos.filter((m) => m.start <= key && key <= m.end).length;
+        return { text: weekdayLabel(key), label: `${dateTitle(key)}, 일간 보기`, lane: count ? `메모 ${count}개` : null };
+      }),
+      bars: memoBars(data, memos, first, openMemo, { days: 35 }),
+      onDay: (key) => show({ ...position(), date: key, mode: 'day' }), onLead: (key) => showDate(key, 'week'),
+      onTop: (top) => { view.weekTop = top; } });
+    shown = Array.from({ length: 7 }, (_, i) => addDays(date, i));
+  }
+  // The first time the app opens, its fonts come after this and can move where the hours start.
+  document.fonts?.ready.then(() => { if (hours.isConnected) hours.style.height = `${fit(hours.getBoundingClientRect().top)}px`; });
+  // A later week gets its plans the first time Today shows it (weeks.js): here once a page or a column can show it.
+  for (const week of new Set(shown.map(mondayOf))) if (!store.find('weeks', week)) void ensureWeek(week);
+}
+
+/** A pinch's zoom, kept for 일 and 주 alike as iOS keeps CalendarGridZoom (T20). */
+function keepZoom(zoom) {
+  if (zoom !== store.settings.calendarZoom) store.setSettings({ calendarZoom: zoom });
 }
 
 /** On an iPhone or iPad Safari page, once: how to put the app on the home screen, where it opens like an app. */
@@ -299,23 +276,4 @@ function homeHint(root) {
   root.append(h('div', { class: 'notice notice--stack hint' },
     h('p', null, 'Safari 공유 메뉴에서 ‘홈 화면에 추가’를 눌러 주세요.'),
     button('확인', () => store.setSettings({ homeHintDismissed: true }), { kind: 'quiet', small: true })));
-}
-
-async function refill(doc) {
-  const ok = await ask({
-    title: `${weekTitle(doc.week)} 다시 채우기`,
-    text: '바뀐 보통 주를 기준으로 지금부터의 계획을 다시 채워요. 이미 시작했거나 기록한 계획과 일정은 그대로 둬요.',
-    confirm: '다시 채우기',
-  });
-  if (!ok) return;
-  const next = refillWeek(store.data, doc, nowIn(doc.week, now()));
-  await store.write({ put: { weeks: [next] } }, { undo: '다시 채우기', log: { kind: 'baseline', summary: `${weekTitle(doc.week)}${josa(weekTitle(doc.week), '을/를')} 보통 주로 다시 채우기 완료` } });
-  toast('바뀐 시간표로 이번 주를 다시 채웠어요.', { label: '되돌리기', run: undoLast });
-}
-
-export async function undoLast() {
-  const out = await store.undo();
-  if (out.ok) toast('되돌렸어요.');
-  else if (out.reason === 'recorded') toast('이후에 기록한 계획이 있어 되돌릴 수 없어요.');
-  else if (out.reason === 'changed') toast('이후에 수정한 내용이 있어 되돌릴 수 없어요.');
 }

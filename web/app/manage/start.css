@@ -1,0 +1,20 @@
+/* 카테고리 정하기 (area-setup.js), in 관리 › 카테고리 while there is no 카테고리. iOS's setup screen has no +. */
+.sheet:has(.m-setup) :is(.management-toolbar__actions, .sheet__bar) > .icon-btn { display: none; }
+.sheet:not(:has(.m-setup)) .m-setup__edit { display: none; }
+/* iOS's topBarTrailing. The hidden 관리 button still stretches its row (manage.css), so 편집 claims the end itself. */
+.m-setup__edit { margin-left: auto; }
+.m-setup__intro { color: var(--secondary); font-size: 15px; }
+.m-setup__row { display: grid; gap: 10px; padding: 14px 0; }
+.m-setup__row + .m-setup__row { border-top: 1px solid var(--hair); }
+.m-setup__row.is-out { opacity: 0.55; }
+.m-setup__line { display: flex; align-items: center; gap: 12px; }
+.m-setup__line input { flex: 1; min-width: 0; }
+.m-setup__icon { flex: none; display: grid; padding: 0; border: 0; border-radius: 8px; background: none; cursor: pointer; }
+/* manage.css loads after this file and gives .m-switch the full width. */
+.m-switch.m-setup__switch { width: auto; flex: none; min-height: 44px; }
+.m-setup__meta { display: flex; align-items: center; gap: 8px; color: var(--secondary); font-size: 13px; }
+.m-setup__meta span { flex: 1; }
+/* While 편집 is on, iOS's reorder handle sits at each row's end, across both its lines. */
+.m-setup__row.m-drag { grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
+.m-setup__row.m-drag > :not(.m-drag__handle) { grid-column: 1; }
+.m-setup__row > .m-drag__handle { grid-column: 2; grid-row: 1 / span 2; align-self: center; margin: 0 -12px 0 0; }

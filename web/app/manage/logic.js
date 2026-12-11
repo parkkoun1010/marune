@@ -1,8 +1,9 @@
 // The rules of 관리 that need no screen: what each list shows, in which order and words, what a change writes (one
 // patch for store.write, core/patch.js), and the sentence that says why a change is refused. Pure: no DOM, no store.
 
-import { PALETTE, newId, topCategory } from '../../core/model.js';
-import { DAY, DAY_NAMES, clock, dateKey, daysBetween, duration } from '../../core/time.js';
+import { PALETTE, PROJECT_LEVELS, TASK_STATUSES, isSubCategory, newId, topCategory } from '../../core/model.js';
+import { DAY, DAY_NAMES, addDays, clock, dateKey, daysBetween, duration, stamp } from '../../core/time.js';
+import { cancelPlansOf } from '../../core/week.js';
 
 const idOf = (doc) => doc.key ?? doc.id;
 
@@ -29,19 +30,19 @@ export function reorder(collection, list, id, offset) {
 
 const LETTERS = ['월', '화', '수', '목', '금', '토', '일'];
 
-/** 매일, 평일, 주말, or the days Monday first ("월수금"). */
+/** 매일, 평일, 주말, or the days Monday first ("월·수·금"), as iOS's weekdayLabel. */
 export function daysText(days) {
   const set = new Set(days);
   if (set.size === 7) return '매일';
   if (set.size === 5 && [0, 1, 2, 3, 4].every((d) => set.has(d))) return '평일';
   if (set.size === 2 && set.has(5) && set.has(6)) return '주말';
-  return [...set].sort((a, b) => a - b).map((d) => LETTERS[d]).join('');
+  return [...set].sort((a, b) => a - b).map((d) => LETTERS[d]).join('·');
 }
 
-/** A sleep's days, the nights it starts, Sunday first ("일월화수목"), and never 평일 or 주말. */
+/** A sleep's days, the nights it starts, Sunday first ("일·월·화·수·목"), and never 평일 or 주말 (iOS's sleepDayLabel). */
 export function sleepDaysText(days) {
   const set = new Set(days);
-  return set.size === 7 ? '매일' : [6, 0, 1, 2, 3, 4, 5].filter((d) => set.has(d)).map((d) => LETTERS[d]).join('');
+  return set.size === 7 ? '매일' : [6, 0, 1, 2, 3, 4, 5].filter((d) => set.has(d)).map((d) => LETTERS[d]).join('·');
 }
 
 /** '12월 15일', or '2027년 2월 26일' when the year is not `today`'s. */
@@ -61,6 +62,27 @@ export function deadlineText(due, today, counts = true) {
   return { date: `${dateText(due, today)}까지`, left: days > 0 ? `${days}일 남음` : `${-days}일 지남` };
 }
 
+/** The deadline as one line, as iOS's ProjectDeadlineText: '12월 15일까지 · 24일 남음'. */
+export function deadlineLine(due, today, counts = true) {
+  const { date, left } = deadlineText(due, today, counts);
+  return left ? `${date} · ${left}` : date;
+}
+
+/** An 일정's time, as iOS's ProjectItemPresentation: '11월 25일 14:00–15:00', the end's date too when it is another day. */
+export function eventTimeText(event, today) {
+  const day = (s) => dateText(s.slice(0, 10), today);
+  const start = `${day(event.start)} ${event.start.slice(11, 16)}`;
+  return event.start.slice(0, 10) === event.end.slice(0, 10)
+    ? `${start}–${event.end.slice(11, 16)}` : `${start}–${day(event.end)} ${event.end.slice(11, 16)}`;
+}
+
+/** A start as iOS's Date.formatted(date: .abbreviated, time: .shortened) reads in Korean: '2026년 12월 8일 오후 2:00'. */
+export function blockStartText(value) {
+  const [y, m, d] = value.slice(0, 10).split('-').map(Number);
+  const hour = Number(value.slice(11, 13));
+  return `${y}년 ${m}월 ${d}일 ${hour < 12 ? '오전' : '오후'} ${hour % 12 || 12}:${value.slice(14, 16)}`;
+}
+
 /** A task's 마감: '12월 15일', or '12월 15일 14:00' for one with a time. */
 export function dueText(due, today) {
   return due.length > 10 ? `${dateText(due, today)} ${due.slice(11, 16)}` : dateText(due, today);
@@ -75,31 +97,46 @@ export function momentText(iso, today) {
 /** '12월 6일 완료': the local day an ISO time falls on (an ISO time is UTC, so its own date part can be a day off). */
 export const doneText = (iso, today) => `${dateText(dateKey(new Date(iso)), today)} 완료`;
 
-function counted(parts) {
-  return parts.filter(([, n]) => n > 0).map(([word, n]) => `${word} ${n}개`).join(', ');
-}
-
 // ---- categories
 
 export const topCategories = (data, archived = false) =>
-  data.categories.filter((c) => c.parent == null && c.archived === archived).sort(kept);
+  data.categories.filter((c) => !isSubCategory(c) && c.archived === archived).sort(kept);
 
+/** The 세부 카테고리 of the 카테고리 `parent`, or with `parent` null the ones that have no 카테고리 (C18). */
 export const subCategories = (data, parent, archived = false) =>
-  data.categories.filter((c) => c.parent === parent && c.archived === archived).sort(kept);
+  data.categories.filter((c) => isSubCategory(c) && (c.parent ?? null) === parent && c.archived === archived).sort(kept);
 
 const categoryOf = (data, key) => data.categories.find((c) => c.key === key) ?? null;
 
-/** The top category an item belongs to. Archived categories draw no color. */
+/** The top category an item belongs to. Archived ones draw no color; one with no icon a circle, as on iOS. */
 export function categoryLook(data, key) {
   const top = categoryOf(data, topCategory(data, key));
-  return top ? { key: top.key, name: top.name, color: top.archived ? null : top.color, icon: top.icon ?? null }
+  return top ? { key: top.key, name: top.name, color: top.archived ? null : top.color, icon: top.icon ?? 'circle' }
     : { key: null, name: null, color: null, icon: null };
 }
 
-/** Whether `key` names a category an item may newly take: it exists, and neither it nor its parent is archived. */
+/**
+ * The 세부 카테고리 menu of an item in category `key` (iOS's ProjectActivityCategoryMenu): the active ones of its
+ * category in order, then the one it keeps when that was archived, which it may keep. `value` is what the row says,
+ * `current` the 세부 카테고리 it has, and `shown` whether the row is there at all.
+ */
+export function subMenu(data, key) {
+  const top = topCategory(data, key);
+  const own = key && key !== top ? categoryOf(data, key) : null;
+  const active = top ? subCategories(data, top) : [];
+  const choices = active.map((c) => [c.key, c.name]);
+  if (own && !active.some((c) => c.key === own.key)) choices.push([own.key, `${own.name} · 보관됨`]);
+  const value = choices.find(([k]) => k === own?.key)?.[1] ?? own?.name ?? '없음';
+  return { top, choices, value, current: own?.key ?? null, shown: active.length > 0 || own != null };
+}
+
+/**
+ * Whether `key` names a category an item may newly take: it exists, neither it nor its parent is archived, and it
+ * is no 세부 카테고리 without a 카테고리.
+ */
 export function isOpenCategory(data, key) {
   const c = categoryOf(data, key);
-  return !!c && !c.archived && (c.parent == null || categoryOf(data, c.parent)?.archived === false);
+  return !!c && !c.archived && (c.parent == null ? !c.sub : categoryOf(data, c.parent)?.archived === false);
 }
 
 /** The first preset no active top category uses, or null when all eight are taken. */
@@ -113,15 +150,51 @@ export function colorsInUse(data, exceptKey = null) {
   return new Set(topCategories(data).filter((c) => c.key !== exceptKey).map((c) => c.color?.toUpperCase()).filter(Boolean));
 }
 
-export function categoryProblem(name, isSub) {
-  return name.trim() ? null : isSub ? '세부 카테고리 이름을 입력해 주세요.' : '카테고리 이름을 입력해 주세요.';
+/** A new 카테고리, or 세부 카테고리 (under `parent`, or `sub` with none), last in its list. */
+export function newCategory(data, { name, color = null, icon = null, parent = null, sub = parent != null }, at) {
+  const siblings = data.categories.filter((c) => isSubCategory(c) === sub && (c.parent ?? null) === parent);
+  return { key: newId('c'), name: name.trim(), color: sub ? null : color, ...(!sub && icon ? { icon } : {}),
+    parent, ...(sub && parent == null ? { sub: true } : {}), archived: false, order: nextOrder(siblings), createdAt: at };
 }
 
-/** A new category (`parent` null) or 세부 카테고리, last in its list. */
-export function newCategory(data, { name, color = null, icon = null, parent = null }, at) {
-  const siblings = data.categories.filter((c) => (c.parent ?? null) === parent);
-  return { key: newId('c'), name: name.trim(), color: parent == null ? color : null, ...(parent == null && icon ? { icon } : {}),
-    parent, archived: false, order: nextOrder(siblings), createdAt: at };
+/** How many projects, standalone tasks, and routines name the 세부 카테고리 `key`, finished or not. */
+export function subUsage(data, key) {
+  const named = (d) => d.category === key;
+  return { projects: data.projects.filter(named).length, tasks: data.tasks.filter((t) => t.project == null && named(t)).length,
+    routines: data.routines.filter(named).length };
+}
+
+/**
+ * Why the 세부 카테고리 `key` cannot move to the 카테고리 `parent` (null for none), or null (iOS's
+ * updateActivityCategory): an item that names it keeps the 카테고리 it has, so any item holds the move back.
+ */
+export function subMoveRefusal(data, key, parent) {
+  if ((categoryOf(data, key).parent ?? null) === (parent ?? null)) return null;
+  if (parent != null && categoryOf(data, parent)?.archived) return '보관된 카테고리에는 세부 카테고리를 둘 수 없어요. 카테고리를 먼저 복원해 주세요.';
+  const { projects, tasks, routines } = subUsage(data, key);
+  if (projects + tasks > 0) {
+    return `이 세부 카테고리를 옮기면 연결된 프로젝트 ${projects}개, 할 일 ${tasks}개, 루틴 ${routines}개의 카테고리와 맞지 않아요. 먼저 다른 세부 카테고리로 옮겨 주세요.`;
+  }
+  return routines > 0 ? `이 세부 카테고리를 옮기면 연결된 루틴 ${routines}개의 카테고리와 맞지 않아요. 루틴을 먼저 다른 세부 카테고리로 옮겨 주세요.` : null;
+}
+
+/**
+ * The patch that saves the 세부 카테고리 `key` as `name` under `parent` (null for none); check subMoveRefusal first.
+ * A move puts it last among the active ones there and closes the gap it leaves, as iOS does. A 보호 일정, 일정, 메모,
+ * or record that names it stays in the 카테고리 it had, as iOS keeps their 카테고리 apart from the 세부 카테고리.
+ */
+export function subPatch(data, key, { name, parent }) {
+  const c = categoryOf(data, key);
+  const from = c.parent ?? null;
+  const to = parent ?? null;
+  if (from === to) return { put: { categories: [{ ...c, name: name.trim() }] } };
+  const { sub: _, ...rest } = c;
+  const moved = { ...rest, name: name.trim(), parent: to, ...(to == null ? { sub: true } : {}),
+    order: c.archived ? c.order : nextOrder(subCategories(data, to)) };
+  const gap = c.archived ? [] : subCategories(data, from).filter((s) => s.key !== key)
+    .map((s, order) => (s.order === order ? null : { ...s, order })).filter(Boolean);
+  const put = from == null ? {} : recategorized(usersOf(data, new Set([key])), from);
+  return { put: { ...put, categories: [moved, ...gap] } };
 }
 
 /**
@@ -157,85 +230,181 @@ const openProject = (p) => !p.archived && p.status !== 'done';
 const openTask = (t) => t.status !== 'done' && t.status !== 'hold';
 const openRoutine = (r) => !r.archived;
 
-/** Why `key` cannot be archived now (what still uses it), or null (LS-02). */
+/** Whether an item's category is in the 카테고리 `top`, itself or one of its 세부 카테고리. */
+const inArea = (data, top) => (d) => d.category != null && topCategory(data, d.category) === top;
+
+/** Why `key` cannot be archived now, in iOS's words (LS-02), or null. */
 export function archiveRefusal(data, key) {
   const c = categoryOf(data, key);
-  const keys = new Set([key, ...(c.parent == null ? data.categories.filter((s) => s.parent === key).map((s) => s.key) : [])]);
-  const u = usersOf(data, keys).items;
-  const projects = u.projects.filter(openProject).length;
-  const tasks = u.tasks.filter(openTask).length;
-  const routines = u.routines.filter(openRoutine).length;
-  if (c.parent != null) {
-    if (projects + tasks + routines === 0) return null;
-    return `이 세부 카테고리를 쓰는 ${counted([['프로젝트', projects], ['할 일', tasks], ['루틴', routines]])}가 있어요. 다른 세부 카테고리로 옮기거나 먼저 마쳐 주세요.`;
+  if (isSubCategory(c)) {
+    const named = (d) => d.category === key;
+    const projects = data.projects.filter((p) => named(p) && openProject(p)).length;
+    const tasks = data.tasks.filter((t) => t.project == null && named(t) && openTask(t)).length;
+    const routines = data.routines.filter((r) => named(r) && openRoutine(r)).length;
+    if (projects + tasks > 0) {
+      return `이 세부 카테고리를 쓰는 프로젝트 ${projects}개, 할 일 ${tasks}개, 루틴 ${routines}개가 있어요. 먼저 다른 세부 카테고리로 옮기거나 끝내 주세요.`;
+    }
+    return routines > 0 ? `이 세부 카테고리를 쓰는 루틴이 ${routines}개 있어요. 루틴을 먼저 다른 세부 카테고리로 옮기거나 보관해 주세요.` : null;
   }
+  // A 카테고리 is held by any project not archived, a finished one too, as on iOS.
+  const within = inArea(data, key);
   const subs = subCategories(data, key).length;
-  if (subs + projects + tasks + routines === 0) return null;
-  return `이 카테고리에 ${counted([['세부 카테고리', subs], ['프로젝트', projects], ['루틴', routines], ['할 일', tasks]])}가 남아 있어요. 다른 카테고리로 옮기거나 먼저 마쳐 주세요.`;
+  const projects = data.projects.filter((p) => within(p) && !p.archived).length;
+  const routines = data.routines.filter((r) => within(r) && openRoutine(r)).length;
+  const tasks = data.tasks.filter((t) => t.project == null && within(t) && openTask(t)).length;
+  if (subs + projects + routines + tasks === 0) return null;
+  return `이 카테고리에 세부 카테고리 ${subs}개, 프로젝트 ${projects}개, 루틴 ${routines}개, 할 일 ${tasks}개가 남아 있어요. 먼저 다른 카테고리로 옮기거나 끝내 주세요.`;
 }
 
 /** Why an archived category cannot come back now, or null. */
 export function restoreRefusal(data, key) {
   const c = categoryOf(data, key);
   return c.parent != null && categoryOf(data, c.parent)?.archived
-    ? '상위 카테고리를 먼저 복원해 주세요.' : null;
+    ? '이 세부 카테고리가 속한 카테고리가 보관돼 있어요. 그 카테고리를 먼저 복원해 주세요.' : null;
 }
 
-/** The category brought back; a top one with no color takes the first free preset (LS-01). */
+/** The category brought back, last among the active ones of its list; a 카테고리 with no color takes a free preset (LS-01). */
 export function restoredCategory(data, c) {
-  return { ...c, archived: false, color: c.parent == null && c.color == null ? nextColor(data) : c.color };
+  const sub = isSubCategory(c);
+  return { ...c, archived: false, order: nextOrder(sub ? subCategories(data, c.parent ?? null) : topCategories(data)),
+    color: !sub && c.color == null ? nextColor(data) : c.color };
 }
+
+/** What a 보관함 row says a 카테고리 or 세부 카테고리 holds, finished or not, in iOS's words. */
+export function archivedCategoryLine(data, c) {
+  if (isSubCategory(c)) {
+    const { projects, tasks, routines } = subUsage(data, c.key);
+    return projects === 0 && tasks === 0 ? `연결 루틴 ${routines}` : `연결 프로젝트 ${projects} · 할 일 ${tasks} · 루틴 ${routines}`;
+  }
+  const within = inArea(data, c.key);
+  return `세부 카테고리 ${data.categories.filter((s) => s.parent === c.key).length} · 프로젝트 ${data.projects.filter(within).length}`
+    + ` · 루틴 ${data.routines.filter(within).length} · 할 일 ${data.tasks.filter((t) => t.project == null && within(t)).length}`;
+}
+
+const byTitle = (a, b) => a.title.localeCompare(b.title, 'ko', { numeric: true }) || String(a.key).localeCompare(String(b.key));
 
 /**
- * What deleting the archived top category `key` does: every item that names it or one of its 세부 카테고리 moves to a
- * kept category (`moving`, `count`), its 세부 카테고리 go with it (`subs`), and `targets` are where things can go.
+ * What deleting the archived 카테고리 `key` does (iOS's deletion review): the projects, routines, and standalone tasks
+ * that name it move to one of `targets` (`movable` in all), the 일정 with no project and the 메모 that name it let it
+ * go (`detached`), and its 세부 카테고리 stay as categories with what they hold (`subs`, C37).
  */
 export function deleteImpact(data, key) {
-  const subs = data.categories.filter((c) => c.parent === key);
-  const found = usersOf(data, new Set([key, ...subs.map((s) => s.key)]));
-  const count = Object.values(found.items).reduce((n, list) => n + list.length, 0);
-  return { moving: found.items, count, subs, targets: topCategories(data).filter((c) => c.key !== key) };
+  const named = (d) => d.category === key;
+  const row = (kind) => (d) => ({ kind, key: idOf(d), title: d.title, archived: d.archived === true });
+  const projects = data.projects.filter(named).map(row('project')).sort(byTitle);
+  const routines = data.routines.filter(named).map(row('routine')).sort(byTitle);
+  const tasks = data.tasks.filter((t) => t.project == null && named(t)).map(row('task')).sort(byTitle);
+  const hasProject = (e) => e.project != null && data.projects.some((p) => p.key === e.project);
+  const detached = data.events.filter((e) => named(e) && !hasProject(e)).length + data.memos.filter(named).length;
+  return { projects, routines, tasks, movable: projects.length + routines.length + tasks.length, detached,
+    subs: data.categories.filter((c) => c.parent === key).sort(kept), targets: topCategories(data).filter((c) => c.key !== key) };
 }
 
 /**
- * The patch that deletes the top category `key` and moves what names it to `target` (LS-02). Records follow to
- * `target`, or keep no category when nothing else had to move.
+ * The patch that deletes the archived 카테고리 `key` (LS-02, iOS's reassignDependentsAndDeleteLifeArea). What names it
+ * moves to `target`, and so do its 보호 일정 and records; with nothing to move they keep no category. An 일정 follows
+ * its project, and one with none, like a 메모, lets the category go. Decided 2026-12-09: its 세부 카테고리 are not
+ * deleted; each becomes a category of its own, in the deleted one's color and icon, after the others, still archived.
  */
 export function deletePatch(data, key, target) {
-  const subs = data.categories.filter((c) => c.parent === key);
-  const found = usersOf(data, new Set([key, ...subs.map((s) => s.key)]));
-  const count = Object.values(found.items).reduce((n, list) => n + list.length, 0);
-  if (count > 0 && !isOpenCategory(data, target)) throw new Error('a kept category is needed');
-  return { put: recategorized(found, count > 0 ? target : null), remove: { categories: [key, ...subs.map((s) => s.key)] } };
+  const top = categoryOf(data, key);
+  const { movable, subs, targets } = deleteImpact(data, key);
+  if (movable > 0 && !targets.some((c) => c.key === target)) throw new Error('a kept category is needed');
+  const to = movable > 0 ? target : null;
+  const named = (d) => d.category === key;
+  const projectCategory = (p) => (p.category === key ? to : p.category);
+  const events = data.events.filter(named).map((e) => {
+    const project = e.project == null ? null : data.projects.find((p) => p.key === e.project);
+    return { ...e, category: project ? projectCategory(project) : null };
+  });
+  const put = recategorized({ items: {
+    projects: data.projects.filter(named), routines: data.routines.filter(named),
+    tasks: data.tasks.filter((t) => t.project == null && named(t)), life: data.life.filter(named),
+  }, records: data.records.filter(named) }, to);
+  const memos = data.memos.filter(named);
+  if (memos.length) put.memos = memos.map((m) => ({ ...m, category: null }));
+  if (events.length) put.events = events;
+  const order = nextOrder(data.categories.filter((c) => !isSubCategory(c) && c.key !== key));
+  if (subs.length) {
+    put.categories = subs.map((s, i) => ({ ...s, parent: null, color: top.color, ...(top.icon ? { icon: top.icon } : {}), order: order + i }));
+  }
+  return { put, remove: { categories: [key] } };
 }
 
-/** The patch that deletes the 세부 카테고리 `key`: what used it keeps its parent category. */
+/** The patch that deletes the 세부 카테고리 `key`: what used it keeps its 카테고리, or none when it had none. */
 export function deleteSubPatch(data, key) {
-  const parent = categoryOf(data, key).parent;
+  const parent = categoryOf(data, key).parent ?? null;
   return { put: recategorized(usersOf(data, new Set([key])), parent), remove: { categories: [key] } };
 }
 
-/** Active and held items, grouped under their active 세부 카테고리 when applicable. */
-export function categoryListing(data, top) {
+const listed = (a, b) => (a.order ?? 0) - (b.order ?? 0) || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0)
+  || String(idOf(a)).localeCompare(String(idOf(b)));
+
+/**
+ * What 관리 › 카테고리 lists under the 카테고리 `top` (iOS's CategoryItemListingCalculator): its projects, standalone
+ * tasks, and routines, each kind in order, under their active 세부 카테고리 when they have one. A finished item (완료 or
+ * 보관됨) is listed only with `showsFinished`; a task on hold says 보류 and is listed. `counts` follow what is listed,
+ * and `empty` is what the 카테고리 says when it lists nothing.
+ */
+export function categoryListing(data, top, showsFinished = false) {
   const subs = subCategories(data, top);
   const nested = new Set(subs.map((s) => s.key));
-  const inTop = (key) => key != null && topCategory(data, key) === top;
+  const within = inArea(data, top);
   const rows = [
-    ...data.projects.filter((p) => !p.archived && p.status !== 'done' && inTop(p.category)).sort(kept).map((p) => ({
-      kind: 'project', id: p.key, title: p.title, category: p.category,
-      detail: `할 일 ${data.tasks.filter((t) => t.project === p.key && t.status !== 'hold').length}개`,
-    })),
-    ...data.tasks.filter((t) => t.project == null && t.status !== 'done' && inTop(t.category)).sort(kept).map((t) => ({
+    ...data.projects.filter(within).sort(listed).map((p) => {
+      const badge = p.archived ? '보관됨' : p.status === 'done' ? '완료' : null;
+      return { kind: 'project', id: p.key, title: p.title, category: p.category, badge, finished: badge != null,
+        detail: `할 일 ${data.tasks.filter((t) => t.project === p.key && t.status !== 'hold').length}개` };
+    }),
+    ...data.tasks.filter((t) => t.project == null && within(t)).sort(listed).map((t) => ({
       kind: 'task', id: t.id, title: t.title, category: t.category, detail: null,
-      badge: t.status === 'hold' ? '보류' : null,
+      badge: t.status === 'done' ? '완료' : t.status === 'hold' ? '보류' : null, finished: t.status === 'done',
     })),
-    ...data.routines.filter((r) => !r.archived && inTop(r.category)).sort(kept).map((r) => ({
-      kind: 'routine', id: r.key, title: r.title, category: r.category, detail: routineAmount(r).weekly,
+    ...data.routines.filter(within).sort(listed).map((r) => ({
+      kind: 'routine', id: r.key, title: r.title, category: r.category, badge: r.archived ? '보관됨' : null, finished: r.archived,
+      detail: `${r.weeklyTarget === 0 ? '주간 목표 없음' : `주 ${r.weeklyTarget}회`} · ${r.minutes != null ? `${r.minutes}분` : '시간 미정'}`,
     })),
   ];
-  const items = rows.filter((r) => !nested.has(r.category));
-  const groups = subs.map((sub) => ({ sub, items: rows.filter((r) => r.category === sub.key) }));
-  return { items, groups, empty: !rows.length && !subs.length };
+  const shown = (list) => (showsFinished ? list : list.filter((r) => !r.finished));
+  const items = shown(rows.filter((r) => !nested.has(r.category)));
+  const groups = subs.map((sub) => ({ sub, items: shown(rows.filter((r) => r.category === sub.key)) }));
+  const all = [...items, ...groups.flatMap((g) => g.items)];
+  const hidden = showsFinished ? 0 : rows.filter((r) => r.finished).length;
+  const count = (kind) => all.filter((r) => r.kind === kind).length;
+  return {
+    items, groups, counts: { subs: subs.length, projects: count('project'), tasks: count('task'), routines: count('routine') },
+    empty: all.length ? null : hidden > 0 ? { kind: 'allFinished', count: hidden } : subs.length ? null : { kind: 'noItems' },
+  };
+}
+
+/** The projects and routines with no 카테고리 (iOS's LifeAreaResolution): the current ones, then the archived ones. */
+export function unresolvedItems(data) {
+  const none = (d) => topCategory(data, d.category) == null;
+  const row = (kind) => (d) => ({ kind, key: d.key, title: d.title, archived: d.archived });
+  const rows = [...data.projects.filter(none).map(row('project')).sort(byTitle), ...data.routines.filter(none).map(row('routine')).sort(byTitle)];
+  return { active: rows.filter((r) => !r.archived), archived: rows.filter((r) => r.archived) };
+}
+
+/** The patch that gives each item with no 카테고리 the one `picks` names for `kind:key`; throws if one has none. */
+export function resolvePatch(data, picks) {
+  const open = new Set(topCategories(data).map((c) => c.key));
+  const { active, archived } = unresolvedItems(data);
+  const put = {};
+  for (const item of [...active, ...archived]) {
+    const to = picks[`${item.kind}:${item.key}`];
+    if (!open.has(to)) throw new Error('every item needs an active 카테고리');
+    const collection = item.kind === 'project' ? 'projects' : 'routines';
+    (put[collection] ??= []).push({ ...data[collection].find((d) => d.key === item.key), category: to });
+  }
+  return { put };
+}
+
+/** The patch that moves the doc at `from` in `list` (its shown order) to `to`, renumbering the list; null if it stays. */
+export function moveTo(collection, list, from, to) {
+  if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) return null;
+  const next = [...list];
+  next.splice(to, 0, ...next.splice(from, 1));
+  return { put: { [collection]: next.map((d, order) => (d.order === order ? null : { ...d, order })).filter(Boolean) } };
 }
 
 // ---- projects
@@ -262,10 +431,45 @@ export function projectList(data) {
   };
 }
 
-/** A project's tasks in their order, with how many are done and whether a 핵심 할 일 is left. */
+/**
+ * A project's tasks in their order, with how many are done and whether a 핵심 할 일 is left: one 시작 전 or 진행 중, as
+ * iOS counts (보류 is set aside, not left).
+ */
 export function projectTasks(data, key) {
   const list = data.tasks.filter((t) => t.project === key).sort(kept);
-  return { list, done: list.filter((t) => t.status === 'done').length, total: list.length, criticalLeft: list.some((t) => t.critical && t.status !== 'done') };
+  return { list, done: list.filter((t) => t.status === 'done').length, total: list.length,
+    criticalLeft: list.some((t) => t.critical && (t.status === 'todo' || t.status === 'doing')) };
+}
+
+/** A project's 일정 (일정 made in it), by start. */
+export const projectEvents = (data, key) => data.events.filter((e) => e.project === key)
+  .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+
+/** A project's 분류 (iOS's ProjectLevel): 반드시 or 여유 for a 집중 or 유지 project that stores one, else its status. */
+export function projectLevel(p) {
+  return (p.status === 'focus' || p.status === 'maintain') && (p.level === 'required' || p.level === 'optional') ? p.level : p.status;
+}
+
+const LEVEL_STATUS = { required: 'focus', focus: 'focus', maintain: 'maintain', optional: 'maintain', hold: 'hold', done: 'done' };
+
+/** The project at `level`: 반드시 is stored as 집중 and 여유 as 유지, with `level` saying which. Null when nothing changes. */
+export function withLevel(p, level) {
+  if (projectLevel(p) === level) return null;
+  return { ...p, status: LEVEL_STATUS[level], level: level === 'required' || level === 'optional' ? level : null };
+}
+
+/** How a picker names a project (iOS's pickerTitle): its title, with · 완료 or · 보관됨 when it could not be picked anew. */
+export const pickerTitle = (p) => (p.archived ? `${p.title} · 보관됨` : p.status === 'done' ? `${p.title} · 완료` : p.title);
+
+/** 보관함's line under a project: '공부 · 유지 · 할 일 3개'. */
+export function archiveLine(data, p) {
+  return `${categoryLook(data, p.category).name ?? '미지정'} · ${PROJECT_LEVELS[projectLevel(p)]} · 할 일 ${projectTasks(data, p.key).total}개`;
+}
+
+/** The project out of 보관함, last among the unarchived projects of its status (iOS restores to the end of its group). */
+export function restoredProject(data, p) {
+  const group = data.projects.filter((x) => !x.archived && x.key !== p.key && x.status === p.status);
+  return { ...p, archived: false, order: nextOrder(group) };
 }
 
 /**
@@ -286,7 +490,7 @@ export function restsWithProject(data, routine) {
 
 export function newProject(data, fields, at) {
   return {
-    key: newId('p'), title: '', notes: '', category: null, status: 'maintain', due: null, availability: { kind: 'anytime' },
+    key: newId('p'), title: '', notes: '', category: null, status: 'maintain', level: null, due: null, availability: { kind: 'anytime' },
     archived: false, ...fields, order: nextOrder(data.projects), createdAt: at,
   };
 }
@@ -315,19 +519,24 @@ export function saveProjectPatch(data, project) {
 }
 
 export function restoreProjectRefusal(data, project) {
-  return isOpenCategory(data, project.category) ? null : '프로젝트에 연결된 카테고리를 먼저 복원해 주세요.';
+  return isOpenCategory(data, project.category) ? null : '프로젝트의 카테고리가 보관돼 있어요. 카테고리를 먼저 복원해 주세요.';
 }
 
-/** Deleting an archived project for good: its tasks and its 보통 주 slots go, its routines and 보호 일정 stay unlinked. */
-export function deleteProjectPatch(data, key) {
+/**
+ * Deleting a project for good at `now` (a stamp): its tasks and its 보통 주 slots go, the plans of both that have not
+ * started are cancelled, and its routines and 보호 일정 stay unlinked.
+ */
+export function deleteProjectPatch(data, key, now) {
   const tasks = data.tasks.filter((t) => t.project === key).map((t) => t.id);
   const gone = new Set([key, ...tasks]);
   const unlink = (d) => ({ ...d, project: null });
   const put = {};
   const routines = data.routines.filter((r) => r.project === key).map(unlink);
   const life = data.life.filter((f) => f.project === key).map(unlink);
+  const weeks = cancelPlansOf(data, [...gone], now);
   if (routines.length) put.routines = routines;
   if (life.length) put.life = life;
+  if (weeks.length) put.weeks = weeks;
   return { put, remove: { projects: [key], tasks, slots: data.slots.filter((s) => gone.has(s.item)).map((s) => s.id) } };
 }
 
@@ -360,6 +569,8 @@ export function newTask(data, fields, at) {
 export function taskProblem(data, task) {
   if (!task.title.trim()) return '할 일 이름을 입력해 주세요.';
   if (task.project == null && !categoryOf(data, task.category)) return '카테고리 또는 프로젝트를 선택하세요.';
+  // An archived project's detail still opens from a block, and its + stays, as on iOS, whose store refuses this (W25).
+  if (data.projects.find((p) => p.key === task.project)?.archived) return '보관된 프로젝트의 할 일은 바꿀 수 없어요. 프로젝트를 먼저 복원해 주세요.';
   return null;
 }
 
@@ -386,34 +597,113 @@ export function dueOn(task, date) {
   return task.due && task.due.length > 10 ? `${date}${task.due.slice(10)}` : date;
 }
 
-/** Deleting a task for good, with its 보통 주 slots. */
-export function deleteTaskPatch(data, id) {
-  return { remove: { tasks: [id], slots: data.slots.filter((s) => s.item === id).map((s) => s.id) } };
+/** Deleting a task for good at `now` (a stamp), with its 보통 주 slots; its plans that have not started are cancelled. */
+export function deleteTaskPatch(data, id, now) {
+  const weeks = cancelPlansOf(data, [id], now);
+  return { put: weeks.length ? { weeks } : {}, remove: { tasks: [id], slots: data.slots.filter((s) => s.item === id).map((s) => s.id) } };
+}
+
+/** The words under a project's 할 일 (iOS's ProjectStepRow): 할 일, its 상태 or '11월 21일 완료', and '예상 30분'. */
+export function stepLine(task, today) {
+  return ['할 일', task.status === 'done' && task.doneAt ? doneText(task.doneAt, today) : TASK_STATUSES[task.status],
+    task.estimate != null ? `예상 ${task.estimate}분` : null].filter(Boolean);
+}
+
+/** The words under a row of 관리 › 할 일: its category, or 미지정, and its 상태. */
+export const taskLine = (data, task) => [categoryLook(data, taskCategory(data, task)).name ?? '미지정', TASK_STATUSES[task.status]];
+
+/**
+ * The task as 할 일 편집 leaves it: the title trimmed, 0 or fewer minutes read as none. Null when the title is empty or
+ * nothing changed.
+ */
+export function editedTask(task, { title, notes, estimate, critical }) {
+  const next = { ...task, title: title.trim(), notes, estimate: estimate > 0 ? estimate : null, critical };
+  if (!next.title) return null;
+  return ['title', 'notes', 'estimate', 'critical'].some((k) => next[k] !== task[k]) ? next : null;
+}
+
+/** 예상 시간's choices: every quarter hour to 240분, and a stored length off that list where it falls. */
+export function estimateChoices(value) {
+  const quarters = Array.from({ length: 16 }, (_, i) => (i + 1) * 15);
+  return value != null && !quarters.includes(value) ? [...quarters, value].sort((a, b) => a - b) : quarters;
+}
+
+/** A new task's 마감 from + 할 일: none ('none'), the end of a day ('date'), or a day and time ('exact'). */
+export const taskDue = (mode, date, minute) => (mode === 'none' ? null : mode === 'date' ? date : stamp(date, minute));
+
+/** The planned blocks of a task that have not ended at `now` (a stamp), by start: [{ id, start, end }] (iOS's futureBlocks). */
+export function futureBlocks(data, id, now) {
+  const out = [];
+  for (const w of data.weeks) {
+    for (const p of w.plans) {
+      if (p.state !== 'planned' || (p.task !== id && p.item !== id)) continue;
+      const day = addDays(w.week, p.day);
+      const block = { id: p.id, start: stamp(day, p.start), end: stamp(day, p.end) };
+      if (block.end > now) out.push(block);
+    }
+  }
+  return out.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
 }
 
 // ---- routines
 
+/**
+ * A routine's level in iOS's five words (PlanningLevel). `level` is its pace, the group of 관리 › 루틴: 반드시 is kept
+ * as 집중 and 여유 as 유지, with `strength` saying which, so data stored before still reads as it did.
+ */
+export const ROUTINE_LEVEL_NAMES = { required: '반드시', focus: '집중', maintain: '유지', optional: '여유', rest: '쉼' };
+const PACE = { required: 'focus', focus: 'focus', maintain: 'maintain', optional: 'maintain', rest: 'rest' };
+
+/** A routine's own level, as stored (iOS's storedDefault). */
+export const ownLevel = (routine) =>
+  (routine.level !== 'rest' && (routine.strength === 'required' || routine.strength === 'optional') ? routine.strength : routine.level);
+
 /** The level a routine shows: its own, or 쉼 while its project rests (RT-01). */
-export const levelOf = (data, routine) => (restsWithProject(data, routine) ? 'rest' : routine.level);
+export const levelOf = (data, routine) => (restsWithProject(data, routine) ? 'rest' : ownLevel(routine));
 
 /** 관리 › 루틴: the unarchived routines in the user's order. */
 export function routineList(data) {
   return data.routines.filter((r) => !r.archived).sort(kept);
 }
 
-/** { weekly: '주 3회' | '주간 목표 없음', length: '한 회 30분' | '시간 미정' } */
+/** 관리 › 루틴's groups as iOS's PaceState: 집중, 유지, and 쉼, each shown when it has a routine, in the user's order. */
+export function routineGroups(data) {
+  const list = routineList(data);
+  return [['focus', '집중'], ['maintain', '유지'], ['rest', '쉼']]
+    .map(([pace, word]) => ({ pace, word, routines: list.filter((r) => r.level === pace) })).filter((g) => g.routines.length);
+}
+
+/** A routine's row, as iOS's RoutineRow: its level, '학업 / 시험' (or 미지정), '한 회 30분', and '주 3회'. */
+export function routineFacts(data, routine) {
+  const own = categoryOf(data, routine.category);
+  const area = categoryOf(data, topCategory(data, routine.category))?.name ?? '미지정';
+  return { level: ROUTINE_LEVEL_NAMES[levelOf(data, routine)], classification: own?.parent != null ? `${area} / ${own.name}` : area,
+    ...routineAmount(routine) };
+}
+
+/** 보관함's line under a routine: its own level and its length, '유지 · 한 회 30분'. */
+export const routineArchiveLine = (routine) => `${ROUTINE_LEVEL_NAMES[ownLevel(routine)]} · ${routineAmount(routine).length}`;
+
+/** A routine's line in a project's detail, as iOS's routineDetail: '주 3회 · 한 회 30분' (the length in minutes). */
+export const routineLine = (routine) =>
+  `${routine.weeklyTarget ? `주 ${routine.weeklyTarget}회` : '주간 목표 없음'} · ${routine.minutes ? `한 회 ${routine.minutes}분` : '시간 미정'}`;
+
+/** { weekly: '주 3회' | '주간 목표 없음', length: '한 회 90분' | '시간 미정' }, the length in minutes as iOS writes it. */
 export function routineAmount(routine) {
   return {
     weekly: routine.weeklyTarget ? `주 ${routine.weeklyTarget}회` : '주간 목표 없음',
-    length: routine.minutes ? `한 회 ${duration(routine.minutes)}` : '시간 미정',
+    length: routine.minutes != null ? `한 회 ${routine.minutes}분` : '시간 미정',
   };
 }
 
-/** One quarter hour longer or shorter (RT-03): a length off the grid goes to the nearest quarter that way; 15분 to 24시간. */
+/**
+ * One quarter hour longer or shorter (RT-03): a length off the grid goes to the nearest quarter that way; 0 to 24시간,
+ * as iOS's stepper, whose save then refuses 0분.
+ */
 export function stepLength(minutes, up) {
   const m = minutes ?? 30;
   const next = up ? Math.floor(m / 15) * 15 + 15 : Math.ceil(m / 15) * 15 - 15;
-  return Math.min(DAY, Math.max(15, next));
+  return Math.min(DAY, Math.max(0, next));
 }
 
 /** 최소 within 0..the weekly target; 0 is none (RT-02). */
@@ -428,42 +718,75 @@ export function newRoutine(data, fields, at) {
   };
 }
 
-/** Why `routine` cannot be saved, or null. A routine in a project takes the project's category. */
+/** Why `routine` cannot be saved, in iOS's words (RoutineErrorPresentation), or null. A category it keeps is not asked again. */
 export function routineProblem(data, routine) {
-  if (!routine.title.trim()) return '루틴 이름을 입력해 주세요.';
-  const before = data.routines.find((r) => r.key === routine.key);
-  if (!categoryOf(data, routine.category)) return '루틴에 카테고리를 지정하세요.';
-  if (before?.category !== routine.category && !isOpenCategory(data, routine.category)) return '사용 중인 카테고리를 선택하세요.';
-  if (routine.minutes != null && routine.minutes < 15) return '한 회 시간은 최소 15분이에요.';
-  return availabilityProblem(routine.availability);
+  if (!routine.title.trim()) return '루틴 제목을 입력해 주세요.';
+  if (routine.minutes != null && routine.minutes < 1) return '한 회 시간은 1분 이상이어야 해요.';
+  const own = categoryOf(data, routine.category);
+  if (!own) return '루틴에 카테고리를 하나 정해 주세요.';
+  if (data.routines.find((r) => r.key === routine.key)?.category === routine.category) return null;
+  if (categoryOf(data, topCategory(data, routine.category))?.archived) return '보관된 카테고리에는 루틴을 둘 수 없어요. 카테고리를 먼저 복원해 주세요.';
+  return own.archived ? '보관된 세부 카테고리에는 루틴을 둘 수 없어요. 세부 카테고리를 먼저 복원해 주세요.' : null;
+}
+
+/** The category a routine takes from its project: the project's, or its 카테고리 when its 세부 카테고리 is archived (iOS). */
+export function followedCategory(data, key) {
+  const c = categoryOf(data, key);
+  return c?.parent != null && c.archived ? c.parent : key;
 }
 
 /**
- * The routine as saved: the title trimmed, a project's category, 최소 kept only at 집중 or 유지 and within the target,
- * and a stored level left as it was while its project rests (the level is locked then).
+ * The routine as saved at `level` (반드시 to 쉼): the title trimmed, its project's category, 최소 kept only at 집중 or
+ * 유지 and within the target, and last in its group when its pace changes. While its project rests the level is
+ * locked: it keeps its own level and 최소 as stored, and a new one starts at 유지 with none (iOS's RoutineListViewModel).
  */
-export function savedRoutine(data, routine) {
+export function savedRoutine(data, routine, level = ownLevel(routine)) {
   const project = routine.project && data.projects.find((p) => p.key === routine.project);
   const before = data.routines.find((r) => r.key === routine.key);
-  const level = restsWithProject(data, routine) && before ? before.level : routine.level;
-  return {
-    ...routine, title: routine.title.trim(), category: project ? project.category : routine.category, level,
-    minimumCount: level === 'rest' ? null : clampMinimum(routine.minimumCount, routine.weeklyTarget),
-  };
+  const base = { ...routine, title: routine.title.trim(), category: project?.category ? followedCategory(data, project.category) : routine.category };
+  const doc = restsWithProject(data, routine)
+    ? { ...base, level: before?.level ?? 'maintain', strength: before?.strength ?? null, minimumCount: before?.minimumCount ?? null }
+    : { ...base, level: PACE[level], strength: level === 'required' || level === 'optional' ? level : null,
+      minimumCount: level === 'focus' || level === 'maintain' ? clampMinimum(routine.minimumCount, routine.weeklyTarget) : null };
+  if (before?.level === doc.level) return doc;
+  return { ...doc, order: nextOrder(data.routines.filter((r) => !r.archived && r.key !== doc.key && r.level === doc.level)) };
 }
 
+/** + › 루틴 (iOS's canSubmitRoutine): a title, a 카테고리, and 최소 at most the 목표 횟수. */
+export const directRoutineReady = (draft) => Boolean(draft.title.trim() && draft.category && (draft.minimum ?? 1) <= draft.desired);
+
+/**
+ * The routine + › 루틴 adds (iOS's submitRoutine): at 유지 and last in it, with its 목표 횟수, 최소, and length, no 메모,
+ * and no 세부 카테고리 but its project's.
+ */
+export function directRoutine(data, draft, at) {
+  const project = draft.project && data.projects.find((p) => p.key === draft.project);
+  const doc = newRoutine(data, { title: draft.title.trim(), category: project?.category ? followedCategory(data, project.category) : draft.category,
+    project: draft.project, minutes: draft.minutes, weeklyTarget: draft.desired, minimumCount: draft.minimum }, at);
+  return { ...doc, order: nextOrder(data.routines.filter((r) => !r.archived && r.level === doc.level)) };
+}
+
+/** The routine out of 보관함, last among the unarchived routines of its level (iOS restores to the end of its group). */
+export function restoredRoutine(data, routine) {
+  const group = data.routines.filter((r) => !r.archived && r.key !== routine.key && r.level === routine.level);
+  return { ...routine, archived: false, order: nextOrder(group) };
+}
+
+/** Why a routine cannot come out of 보관함, in iOS's words, or null. */
 export function restoreRoutineRefusal(data, routine) {
-  return isOpenCategory(data, routine.category) ? null : '루틴에 연결된 카테고리를 먼저 복원해 주세요.';
+  const own = categoryOf(data, routine.category);
+  if (!own) return '루틴에 카테고리를 하나 정해 주세요.';
+  if (categoryOf(data, topCategory(data, routine.category))?.archived) return '루틴의 카테고리가 보관돼 있어요. 카테고리를 먼저 복원해 주세요.';
+  return own.archived ? '루틴의 세부 카테고리가 보관돼 있어요. 세부 카테고리를 먼저 복원해 주세요.' : null;
 }
 
-/** Deleting an archived routine for good, with its 보통 주 slots. */
-export function deleteRoutinePatch(data, key) {
-  return { remove: { routines: [key], slots: data.slots.filter((s) => s.item === key).map((s) => s.id) } };
+/** Deleting a routine for good at `now` (a stamp), with its 보통 주 slots; its plans that have not started are cancelled. */
+export function deleteRoutinePatch(data, key, now) {
+  const weeks = cancelPlansOf(data, [key], now);
+  return { put: weeks.length ? { weeks } : {}, remove: { routines: [key], slots: data.slots.filter((s) => s.item === key).map((s) => s.id) } };
 }
 
 // ---- 할 수 있는 시간 (availability)
-
-export const AVAILABILITY = [['usualSlots', '평소 칸만'], ['anytime', '언제든'], ['windows', '직접 정하기']];
 
 /** The windows of an availability as rows of days with one span each: { days, start, end }. */
 export function windowRows(availability) {
@@ -478,14 +801,6 @@ export function windowRows(availability) {
   }
   return [...rows.values()].map((r) => ({ ...r, days: r.days.sort((a, b) => a - b) }))
     .sort((a, b) => a.days[0] - b.days[0] || a.start - b.start);
-}
-
-/** Rows back into an availability of windows. */
-export function windowsOf(rows) {
-  const byDay = {};
-  for (const r of rows) for (const d of r.days) (byDay[d] ??= []).push([r.start, r.end]);
-  for (const spans of Object.values(byDay)) spans.sort((a, b) => a[0] - b[0]);
-  return { kind: 'windows', byDay };
 }
 
 export function availabilityProblem(availability) {
@@ -508,22 +823,25 @@ export function shownDays(f) {
   return isSleep(f) && f.start < NOON ? f.days.map((d) => (d + 6) % 7).sort((a, b) => a - b) : [...f.days];
 }
 
-/** 관리 › 보호 일정: 고정 and 유동 (`need` set) apart; 수면 first in each, by its first night from Sunday; then by start. */
+/**
+ * 관리 › 보호 일정 as iOS's LifeFrameListPresentation: 고정 and 유동 (`need` set) apart; 수면 first in each, then by name
+ * (code point order, as Swift compares), then by the first day shown (Monday first), the start, and the id.
+ */
 export function lifeList(data) {
-  const night = (f) => Math.min(...shownDays(f).map((d) => (d + 1) % 7));
-  const order = (a, b) => Number(isSleep(b)) - Number(isSleep(a)) || (isSleep(a) && isSleep(b) ? night(a) - night(b) : 0)
-    || a.start - b.start || a.title.localeCompare(b.title, 'ko') || a.id.localeCompare(b.id);
+  const before = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const order = (a, b) => Number(isSleep(b)) - Number(isSleep(a)) || before(a.title, b.title)
+    || Math.min(...shownDays(a)) - Math.min(...shownDays(b)) || a.start - b.start || before(a.id, b.id);
   return { fixed: data.life.filter((f) => f.need == null).sort(order), flexible: data.life.filter((f) => f.need != null).sort(order) };
 }
 
-/** What a 보호 일정's row says: { days, time, period }; `period` is null without dates. */
-export function lifeText(f, today) {
+/** What a 보호 일정's row says, as iOS's: { days, time, period }; a 수면 adds its length, and `period` has no year. */
+export function lifeText(f) {
   const days = isSleep(f) ? sleepDaysText(shownDays(f)) : daysText(f.days);
   const span = `${clock(f.start)}–${clock(f.end % DAY)}`;
-  const time = f.need == null ? span
-    : f.start === 0 && f.end === DAY ? `하루 중 어딘가 약 ${duration(f.need)}` : `${span} 사이 약 ${duration(f.need)}`;
-  const period = f.from && f.to ? `${dateText(f.from, today)}부터 ${dateText(f.to, today)}까지`
-    : f.from ? `${dateText(f.from, today)}부터` : f.to ? `${dateText(f.to, today)}까지` : null;
+  const time = f.need != null ? `${f.start === 0 && f.end === DAY ? '하루 중 어딘가' : `${span} 사이`} · 약 ${duration(f.need)}`
+    : isSleep(f) ? `${span} · ${duration(f.end - f.start)}` : span;
+  const day = (key) => `${Number(key.slice(5, 7))}월 ${Number(key.slice(8, 10))}일`;
+  const period = f.from && f.to ? `${day(f.from)}~${day(f.to)}` : f.from ? `${day(f.from)}부터` : f.to ? `${day(f.to)}까지` : null;
   return { days, time, period };
 }
 
@@ -563,59 +881,7 @@ export function sleepRefusal(before, after) {
   const now = sleepNights(after);
   const lost = [...sleepNights(before)].filter((d) => !now.has(d));
   if (!lost.length) return null;
-  return `${lost.length === 7 ? '매일' : `${sleepDaysText(lost)}에`} 잠드는 시간이 사라집니다. 해당 요일을 다른 수면 시간에 먼저 추가하세요.`;
-}
-
-/** Why the draft cannot be saved over `data.life`, or null. */
-export function lifeProblem(data, draft, id) {
-  if (!draft.title.trim()) return '이름을 입력해 주세요.';
-  if (!draft.days.length) return '요일을 하나 이상 선택하세요.';
-  const f = lifeOf(draft, id);
-  if (f.need == null && draft.start === draft.end) return '시작과 종료 시간을 서로 다르게 정하세요.';
-  if (f.need != null && f.need > f.end - f.start) return '필요한 시간보다 넓은 시간대를 골라 주세요.';
-  if (f.from && f.to && f.from > f.to) return '끝나는 날짜를 시작 날짜보다 이르게 정할 수 없어요.';
-  const after = data.life.some((x) => x.id === id) ? data.life.map((x) => (x.id === id ? f : x)) : [...data.life, f];
-  return sleepRefusal(data.life, after);
-}
-
-/** What a save drops from a stored item, said before it is saved, or null. */
-export function lifeDropNote(stored, draft) {
-  if (!stored) return null;
-  const f = lifeOf(draft, stored.id);
-  const travel = stored.travelBefore + stored.travelAfter > 0 && f.travelBefore + f.travelAfter === 0;
-  const period = (stored.from || stored.to) && !f.from && !f.to && isSleep(f);
-  return travel && period ? '저장하면 이동 시간과 기간이 빠져요.' : travel ? '저장하면 이동 시간이 빠져요.' : period ? '저장하면 기간이 빠져요.' : null;
-}
-
-// ---- first run
-
-export const SUGGESTED_CATEGORIES = ['학업', '일·커리어', '건강', '관계', '가족·돌봄', '재정', '취미·여가'];
-
-/**
- * What the guided first run writes, in one patch: the categories in the order picked with the presets in order, 수면
- * per group of nights, the other 보호 일정, routines (유지, 시간 미정 as in the app's first run), and projects (유지).
- * Items name their category by its name in the draft.
- */
-export function startPatch(draft, at) {
-  const categories = draft.categories.map((name, order) => ({
-    key: newId('c'), name, color: PALETTE[order] ?? null, parent: null, archived: false, order, createdAt: at,
-  }));
-  const keyOf = (name) => categories.find((c) => c.name === name)?.key ?? categories[0]?.key ?? null;
-  const life = [
-    ...draft.sleep.filter((s) => s.nights.length).map((s) => ({ title: '수면', days: s.nights, start: s.start, end: s.end })),
-    ...draft.life,
-  ].map((x) => lifeOf({ ...lifeDraft(), ...x }, newId('l')));
-  const routines = draft.routines.map((r, order) => ({
-    key: newId('r'), title: r.title, notes: '', category: keyOf(r.category), project: null, level: 'maintain', minutes: null,
-    weeklyTarget: r.weeklyTarget, minimumCount: r.minimumCount ?? null, availability: { kind: 'usualSlots' }, archived: false, order, createdAt: at,
-  }));
-  const projects = draft.projects.map((p, order) => ({
-    key: newId('p'), title: p.title, notes: '', category: keyOf(p.category), status: 'maintain', due: null,
-    availability: { kind: 'usualSlots' }, archived: false, order, createdAt: at,
-  }));
-  const put = { categories, life, routines, projects };
-  for (const k of Object.keys(put)) if (!put[k].length) delete put[k];
-  return { put };
+  return `${lost.length === 7 ? '매일' : `${sleepDaysText(lost)}에`} 잠드는 수면이 없어져요. 그 요일을 먼저 다른 수면에 넣어 주세요.`;
 }
 
 // ---- 변경 기록

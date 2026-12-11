@@ -61,7 +61,17 @@ export const categoryIconGroups = [
     ['square.grid.2x2.fill', '격자'],
   ]],
 ];
-const iconNames = new Set(categoryIconGroups.flatMap(([, choices]) => choices.map(([key]) => key)));
+const iconNames = categoryIconGroups.flatMap(([, choices]) => choices.map(([key]) => key));
+const base = (name) => (name.endsWith('.fill') ? name.slice(0, -'.fill'.length) : name);
+
+/**
+ * The catalog icon a stored name draws as, or null for a name outside the catalog. An outline icon and its .fill form
+ * are one icon, as iOS's LifeAreaIconCatalog.icon(for:) reads them: `paintpalette` is the catalog's `paintpalette.fill`.
+ */
+export function catalogIcon(name) {
+  if (!name) return null;
+  return iconNames.find((key) => base(key) === base(name)) ?? null;
+}
 
 export function categoryGlyph(icon, size = 20) {
   const ns = 'http://www.w3.org/2000/svg';
@@ -77,7 +87,7 @@ export function categoryGlyph(icon, size = 20) {
   svg.setAttribute('stroke-linejoin', 'round');
   const use = document.createElementNS(ns, 'use');
   const file = new URL('./category-icons.svg', import.meta.url);
-  file.hash = iconNames.has(icon) ? icon : 'circle';
+  file.hash = catalogIcon(icon) ?? 'circle';
   use.setAttribute('href', file.href);
   svg.append(use);
   return svg;

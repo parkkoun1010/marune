@@ -2,9 +2,8 @@
 // `store.data` and write patches (core/patch.js); a write is one IndexedDB transaction, so it lands whole or not at
 // all. Other open tabs of the app reload when one tab writes. web/app/CONTRACT.md describes the API.
 
-import { COLLECTIONS, DEFAULT_SETTINGS, ID_FIELD, SCHEMA, emptyData, idOf, makeBackup, migrate, newId, parseBackup } from '../core/model.js';
+import { COLLECTIONS, DEFAULT_SETTINGS, ID_FIELD, SCHEMA, diagnose, emptyData, idOf, makeBackup, migrate, newId, parseBackup } from '../core/model.js';
 import { applyPatch, undoEntry, undoProblem } from '../core/patch.js';
-import { dateKey } from '../core/time.js';
 
 const GUEST_DB = 'marune';
 const DB_VERSION = 1;
@@ -13,6 +12,13 @@ const DATA_STORES = [...COLLECTIONS, 'history'];
 const STORES = [...DATA_STORES, 'meta'];
 const RESET_BACKUP = 'resetBackup';
 const ACCOUNT_SYNC = 'accountSync';
+// 백업 as iOS: a restore is prepared and applied at the next open, the data before it is kept, and the result is told.
+const PENDING_RESTORE = 'pendingRestore';
+const PRE_RESTORE = 'preRestore';
+const RESTORE_NOTICE = 'restoreNotice';
+const APP_BACKUP = 'appBackup';
+const RECOVERY_CAPTURE = 'recoveryCapture';
+const BLOCKED = '지금은 데이터를 바꿀 수 없어요.';
 
 let db = null;
 let dbName = GUEST_DB;
@@ -21,7 +27,18 @@ let data = emptyData();
 let settings = structuredClone(DEFAULT_SETTINGS);
 let history = []; // undo entries, oldest first
 let hasResetBackup = false;
+let restorePending = false;
+let restoreNotice = null;
+let safeMode = false; // for this session, once a diagnosis finds data that needs recovery (iOS's 안전 모드)
 const listeners = new Set();
+
+const blocked = () => restorePending || safeMode;
+// A refused change rejects, and the app says why once the caller has shown its own message.
+function refuse(value = null) {
+  setTimeout(() => dispatchEvent(new CustomEvent('marune-blocked', { detail: BLOCKED })), 0);
+  return value ?? Promise.reject(new Error(BLOCKED));
+}
+const recoveryError = () => Object.assign(new Error('stored data needs recovery'), { recovery: true });
 
 const request = (r) => new Promise((resolve, reject) => {
   r.onsuccess = () => resolve(r.result);
@@ -58,24 +75,66 @@ function sorted(c, list) {
 async function load() {
   const tx = db.transaction(STORES);
   const meta = tx.objectStore('meta');
-  const [lists, entries, storedSchema, storedSettings, recoveryKey] = await Promise.all([
+  const [lists, entries, storedSchema, storedSettings, recoveryKey, pendingKey, notice] = await Promise.all([
     Promise.all(COLLECTIONS.map((c) => request(tx.objectStore(c).getAll()))),
     request(tx.objectStore('history').getAll()),
     request(meta.get('schema')),
     request(meta.get('settings')),
     request(meta.getKey(RESET_BACKUP)),
+    request(meta.getKey(PENDING_RESTORE)),
+    request(meta.get(RESTORE_NOTICE)),
   ]);
   let next = emptyData();
   COLLECTIONS.forEach((c, i) => { next[c] = sorted(c, lists[i]); });
   const schema = storedSchema?.value ?? SCHEMA;
+  // Data from a newer app, or one that does not come through its migration whole, is left untouched (iOS S49).
+  if (!Number.isInteger(schema) || schema > SCHEMA) throw recoveryError();
   if (schema < SCHEMA) {
-    next = migrate({ schema, data: next }).data;
+    try { next = migrate({ schema, data: next }).data; } catch (_) { throw recoveryError(); }
+    if (diagnose(next).level === 'blocking') throw recoveryError();
     await replaceAll(next, storedSettings?.value ?? {});
   }
   data = next;
   history = entries.sort((a, b) => a.at.localeCompare(b.at));
   settings = { ...structuredClone(DEFAULT_SETTINGS), ...storedSettings?.value };
   hasResetBackup = recoveryKey !== undefined;
+  restorePending = pendingKey !== undefined;
+  restoreNotice = notice?.value ?? null;
+}
+
+/**
+ * Applies a prepared restore while the app opens, in one transaction: the data before it is kept, the backup replaces
+ * everything, and 최근 복원 records how it went. A backup that no longer reads leaves the data as it was.
+ */
+async function applyPendingRestore() {
+  // Most opens have nothing prepared; only then is everything read a second time.
+  if (await request(db.transaction('meta').objectStore('meta').getKey(PENDING_RESTORE)) === undefined) return;
+  const tx = db.transaction(STORES, 'readwrite');
+  const completion = finished(tx);
+  const meta = tx.objectStore('meta');
+  const pending = meta.get(PENDING_RESTORE);
+  const storedSettings = meta.get('settings');
+  const reads = COLLECTIONS.map((name) => tx.objectStore(name).getAll());
+  reads.at(-1).onsuccess = () => {
+    if (!pending.result) return;
+    meta.delete(PENDING_RESTORE);
+    const parsed = parseBackup(pending.result.value);
+    if (!parsed.ok) {
+      meta.put({ key: RESTORE_NOTICE, value: { ok: false } });
+      return;
+    }
+    const before = Object.fromEntries(COLLECTIONS.map((name, i) => [name, sorted(name, reads[i].result)]));
+    meta.put({ key: PRE_RESTORE, value: { text: JSON.stringify(makeBackup(before)), at: new Date().toISOString() } });
+    const next = parsed.data;
+    const count = COLLECTIONS.reduce((n, c) => n + next[c].length, 0);
+    next.changelog = next.changelog.concat([{ id: newId('c'), seq: nextSeq(next.changelog), at: new Date().toISOString(), kind: 'restore', summary: `기록 ${count}개 복원` }]);
+    writeReplacement(tx, next, { ...structuredClone(DEFAULT_SETTINGS), ...storedSettings.result?.value, onboarded: true });
+    if (dbName !== GUEST_DB) markAccountChange(tx);
+    let made = null;
+    try { made = JSON.parse(pending.result.value).exportedAt ?? null; } catch (_) { made = null; }
+    meta.put({ key: RESTORE_NOTICE, value: { ok: true, made, count, healthy: diagnose(next).level === 'healthy' } });
+  };
+  await completion;
 }
 
 function notify(collections, remote = false) {
@@ -140,6 +199,16 @@ export const store = {
   async open(scope = null) {
     dbName = scope ? `${GUEST_DB}:account:${scope}` : GUEST_DB;
     db = await openDb(dbName);
+    try {
+      await applyPendingRestore();
+    } catch (err) {
+      // The data stays as it was; the restore is dropped so the next open does not fail the same way.
+      console.error(err);
+      const tx = db.transaction('meta', 'readwrite');
+      tx.objectStore('meta').delete(PENDING_RESTORE);
+      tx.objectStore('meta').put({ key: RESTORE_NOTICE, value: { ok: false } });
+      await finished(tx);
+    }
     await load();
     if (typeof BroadcastChannel === 'function') {
       channel = new BroadcastChannel(`${dbName}-store`);
@@ -154,21 +223,6 @@ export const store = {
 
   get scope() { return dbName === GUEST_DB ? null : dbName; },
 
-  /** Inspect the separate guest calendar when the signed-in user chooses to bring it along. */
-  async guestBackup() {
-    if (!this.scope) return null;
-    const guest = await openDb(GUEST_DB);
-    try {
-      const tx = guest.transaction(COLLECTIONS);
-      const lists = await Promise.all(COLLECTIONS.map((name) => request(tx.objectStore(name).getAll())));
-      if (!lists.some((list) => list.length)) return null;
-      const guestData = Object.fromEntries(COLLECTIONS.map((name, i) => [name, sorted(name, lists[i])]));
-      return JSON.stringify(makeBackup(guestData));
-    } finally {
-      guest.close();
-    }
-  },
-
   /** Every collection as arrays. Read-only: never change what it holds; write a patch instead. */
   get data() { return data; },
 
@@ -182,16 +236,17 @@ export const store = {
 
   /**
    * Writes `patch` in one transaction. `undo: '일정 추가'` keeps an undo entry under that label; `log: { kind,
-   * summary }` adds one 변경 기록 entry in the same transaction. Returns the undo id when one is kept.
+   * summary }` adds one 변경 기록 entry in the same transaction; `settings: { … }` saves settings with it. Returns the
+   * undo id when one is kept.
    * With `expectedData`, skip the write if the calendar changed since the proposal was calculated.
    */
   write(patch, { expectedData, ...options } = {}) {
-    return serial(() => expectedData && expectedData !== data ? undefined : writeNow(patch, { ...options, expectedData }));
+    return serial(() => blocked() ? refuse() : expectedData && expectedData !== data ? undefined : writeNow(patch, { ...options, expectedData }));
   },
 
   /** Save first-run data and its completion flag together, so a retry cannot duplicate setup. */
   completeSetup(patch, log) {
-    return serial(() => settings.onboarded ? undefined : writeNow(patch, { log, onboarded: true }));
+    return serial(() => blocked() ? refuse() : settings.onboarded ? undefined : writeNow(patch, { log, onboarded: true }));
   },
 
   /** The latest change 되돌리기 can take back, including its id for actions tied to one particular write. */
@@ -202,7 +257,7 @@ export const store = {
 
   /** Takes back the latest undoable change. Resolves { ok: true, label } or { ok: false, reason }. */
   undo(expectedId = null) {
-    return serial(() => undoNow(expectedId));
+    return serial(() => blocked() ? refuse(Promise.resolve({ ok: false, reason: BLOCKED })) : undoNow(expectedId));
   },
 
   setSettings(partial) {
@@ -222,9 +277,9 @@ export const store = {
     return () => listeners.delete(fn);
   },
 
-  /** The backup file of everything but the settings: { text, filename }. */
+  /** The backup file of everything but the settings: { text, filename }, named as iOS names its backups. */
   backup() {
-    return { text: JSON.stringify(makeBackup(data)), filename: `marune-backup-${dateKey(new Date())}.json` };
+    return { text: JSON.stringify(makeBackup(data)), filename: `Marune Backup ${crypto.randomUUID()}.json` };
   },
 
   /** Reads a consistent snapshot from IndexedDB, including edits committed by another tab. */
@@ -281,12 +336,13 @@ export const store = {
    * error } and then nothing changed. Undo history is cleared; the settings stay.
    */
   restore(text) {
-    return serial(() => restoreNow(text));
+    return serial(() => blocked() ? refuse(Promise.resolve({ ok: false, error: BLOCKED })) : restoreNow(text));
   },
 
   /** Replace the signed-in browser copy and record the matching server revision in the same transaction. */
   restoreAccount(text, accountRevision, { emptyOnly = false } = {}) {
     return serial(async () => {
+      if (blocked()) return refuse(Promise.resolve({ ok: false, error: BLOCKED }));
       if (!this.scope || (emptyOnly && settings.onboarded)) return { ok: false, error: '계정 시간표가 이미 열려 있어요.' };
       return restoreNow(text, accountRevision, emptyOnly);
     });
@@ -294,7 +350,80 @@ export const store = {
 
   /** Clears this calendar and keeps one local recovery copy. Both writes commit together. */
   reset() {
-    return serial(resetNow);
+    return serial(() => blocked() ? refuse() : resetNow());
+  },
+
+  /** A restore is prepared: it applies when the app next opens, and until then nothing can change. */
+  get restorePending() { return restorePending; },
+
+  /** How the last prepared restore went: { ok: true, made, count, healthy } or { ok: false }, or null. */
+  get restoreNotice() { return restoreNotice; },
+
+  /** True once a diagnosis this session found data that needs recovery; changes are refused until the app reopens. */
+  get safeMode() { return safeMode; },
+
+  /** 데이터 상태 of what is open now. Data that needs recovery turns on 안전 모드 for this session. */
+  diagnose() {
+    const report = diagnose(data);
+    if (report.level === 'blocking' && !safeMode) {
+      safeMode = true;
+      notify(['settings'], true);
+    }
+    return report;
+  },
+
+  /**
+   * Keeps a backup to apply at the next open. Refused when the data changed since `expectedData` was reviewed or the
+   * file does not read. Resolves { ok: true } or { ok: false, error }.
+   */
+  prepareRestore(text, expectedData) {
+    return serial(async () => {
+      // A restore is the way out of 안전 모드, so only one already prepared refuses it.
+      if (restorePending) return { ok: false, error: BLOCKED };
+      if (expectedData !== data) return { ok: false, error: '백업을 검토한 뒤 데이터가 바뀌었어요. 다시 검토해 주세요.' };
+      const parsed = parseBackup(text);
+      if (!parsed.ok) return parsed;
+      const tx = db.transaction('meta', 'readwrite');
+      tx.objectStore('meta').put({ key: PENDING_RESTORE, value: text });
+      tx.objectStore('meta').delete(RESTORE_NOTICE);
+      await finished(tx);
+      restorePending = true;
+      restoreNotice = null;
+      notify(['settings']);
+      return { ok: true };
+    });
+  },
+
+  /** 복원 준비 취소: the prepared backup is dropped and the data stays as it is. */
+  cancelRestore() {
+    return serial(async () => {
+      const tx = db.transaction('meta', 'readwrite');
+      tx.objectStore('meta').delete(PENDING_RESTORE);
+      await finished(tx);
+      restorePending = false;
+      notify(['settings']);
+    });
+  },
+
+  /** 백업 만들기: one copy of everything kept in this browser, the latest only. Refused for data that needs recovery. */
+  keepAppBackup() {
+    return serial(async () => {
+      if (blocked() || this.diagnose().level === 'blocking') return { ok: false, error: BLOCKED };
+      const tx = db.transaction('meta', 'readwrite');
+      tx.objectStore('meta').put({ key: APP_BACKUP, value: { text: JSON.stringify(makeBackup(data)), at: new Date().toISOString() } });
+      await finished(tx);
+      return { ok: true };
+    });
+  },
+
+  /** 복구 보관본 만들기: what is stored, as it is, for recovery. It is not a backup a restore can use. */
+  keepRecoveryCapture() {
+    return serial(async () => {
+      const tx = db.transaction('meta', 'readwrite');
+      tx.objectStore('meta').put({ key: RECOVERY_CAPTURE, value: { data: structuredClone(data), at: new Date().toISOString() } });
+      await finished(tx);
+      return { ok: true };
+    });
   },
 };
 
@@ -354,24 +483,24 @@ function matchCalendar(tx, expected, checked) {
   }
 }
 
-async function writeNow(patch, { undo = null, log = null, onboarded = false, expectedData = null }) {
+async function writeNow(patch, { undo = null, log = null, onboarded = false, expectedData = null, settings: settingsPatch = null }) {
   let next = applyPatch(data, patch);
   const entry = undo ? undoEntry(data, patch, undo) : null;
   const logDoc = log ? { id: newId('c'), seq: nextSeq(data.changelog), at: new Date().toISOString(), kind: log.kind, summary: log.summary } : null;
   if (logDoc) next = applyPatch(next, { put: { changelog: [logDoc] } });
   const touched = new Set([...Object.keys(patch.put ?? {}), ...Object.keys(patch.remove ?? {}), ...(logDoc ? ['changelog'] : [])]);
   const accountWrite = dbName !== GUEST_DB && touched.size > 0;
-  const stores = [...new Set([...touched, ...(entry ? ['history'] : []), ...(onboarded || accountWrite ? ['meta'] : []), ...(expectedData ? COLLECTIONS : [])])];
+  const stores = [...new Set([...touched, ...(entry ? ['history'] : []), ...(onboarded || accountWrite || settingsPatch ? ['meta'] : []), ...(expectedData ? COLLECTIONS : [])])];
   if (!stores.length) return;
   const tx = db.transaction(stores, 'readwrite');
   const completion = finished(tx);
-  const nextSettings = onboarded ? { ...settings, onboarded: true } : settings;
+  const nextSettings = onboarded || settingsPatch ? { ...settings, ...settingsPatch, ...(onboarded ? { onboarded: true } : {}) } : settings;
   const pruned = entry ? history.slice(0, Math.max(0, history.length + 1 - HISTORY_LIMIT)) : [];
   const save = () => {
     for (const [c, docs] of Object.entries(patch.put ?? {})) for (const d of docs) tx.objectStore(c).put(d);
     for (const [c, ids] of Object.entries(patch.remove ?? {})) for (const id of ids) tx.objectStore(c).delete(id);
     if (logDoc) tx.objectStore('changelog').put(logDoc);
-    if (onboarded) tx.objectStore('meta').put({ key: 'settings', value: nextSettings });
+    if (onboarded || settingsPatch) tx.objectStore('meta').put({ key: 'settings', value: nextSettings });
     if (accountWrite) markAccountChange(tx);
     if (entry) {
       tx.objectStore('history').put(entry);
@@ -407,7 +536,7 @@ async function writeNow(patch, { undo = null, log = null, onboarded = false, exp
   }
   data = next;
   settings = nextSettings;
-  if (onboarded) touched.add('settings');
+  if (onboarded || settingsPatch) touched.add('settings');
   if (entry) history = history.slice(pruned.length).concat([entry]);
   notify([...touched]);
   return entry?.id;
@@ -458,7 +587,8 @@ async function restoreNow(text, accountRevision, emptyOnly = false) {
   const next = parsed.data;
   const nextSettings = { ...settings, onboarded: true };
   if (accountRevision === undefined) {
-    const logDoc = { id: newId('c'), seq: nextSeq(next.changelog), at: new Date().toISOString(), kind: 'restore', summary: `백업 복원 완료, 기록 ${next.records.length}개 복원` };
+    const count = COLLECTIONS.reduce((n, c) => n + next[c].length, 0);
+    const logDoc = { id: newId('c'), seq: nextSeq(next.changelog), at: new Date().toISOString(), kind: 'restore', summary: `기록 ${count}개 복원` };
     next.changelog = next.changelog.concat([logDoc]);
   } else {
     nextSettings.accountRevision = accountRevision;

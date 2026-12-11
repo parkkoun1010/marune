@@ -169,11 +169,11 @@ export function barRow(bar) {
   row.append(track);
   const num = el('div', 'bar__num');
   num.append(el('b', null, onlyEvents ? hours(bar.events) : bar.after === bar.now ? hours(bar.now) : `${hours(bar.now)} → ${hours(bar.after)}`));
-  num.append(el('small', null, onlyEvents ? '일정' : bar.target !== bar.usual ? `보통 ${hours(bar.usual)}, 이번 주 ${hours(bar.target)}` : `보통 ${hours(bar.usual)}`));
+  num.append(el('small', null, onlyEvents ? '일정' : bar.target !== bar.usual ? `평소 ${hours(bar.usual)}, 이번 주 ${hours(bar.target)}` : `평소 ${hours(bar.usual)}`));
   row.append(num);
   const said = onlyEvents ? `${bar.name}, 일정 ${hours(bar.events)}시간`
     : [bar.name, `지금 ${hours(bar.now)}시간`, bar.after !== bar.now ? `바꾸면 ${hours(bar.after)}시간` : null,
-      `보통 ${hours(bar.usual)}시간`, bar.target !== bar.usual ? `이번 주 목표 ${hours(bar.target)}시간` : null].filter(Boolean).join(', ');
+      `평소 ${hours(bar.usual)}시간`, bar.target !== bar.usual ? `이번 주 목표 ${hours(bar.target)}시간` : null].filter(Boolean).join(', ');
   row.setAttribute('role', 'img');
   row.setAttribute('aria-label', said);
   return row;

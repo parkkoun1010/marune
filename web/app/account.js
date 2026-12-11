@@ -7,7 +7,6 @@ const SDK_URL = 'https://www.gstatic.com/firebasejs/13.4.0';
 let client = null;
 let user = null;
 let cloud = null;
-let guestBackup = null;
 let busy = false;
 let upload = null;
 let needsUpload = false;
@@ -113,12 +112,10 @@ export async function openAccountCalendar() {
     const snapshot = await cloud.read();
     if (snapshot && client.auth.currentUser?.uid === user.uid) {
       await store.restoreAccount(snapshot.text, snapshot.revision, { emptyOnly: true });
-      return;
     }
   } catch {
     // A missing connection leaves the account's local calendar available.
   }
-  guestBackup = await store.guestBackup().catch(() => null);
 }
 
 async function signIn() {
@@ -153,21 +150,6 @@ export function renderAccountSignIn(root) {
     h('div', { class: 'start__actions' },
       client ? googleSignInButton() : button('다시 시도', () => location.reload(), { kind: 'primary', wide: true }),
       h('a', { class: 'btn btn--plain btn--wide', href: '../' }, '돌아가기'))));
-}
-
-export function firstRunAccountActions() {
-  if (!user || !store.scope) return null;
-  return h('div', { class: 'form' },
-    guestBackup ? button('이 브라우저의 시간표 가져오기', async () => {
-      const ok = await ask({ title: '이 브라우저의 시간표 가져오기',
-        text: '이 브라우저의 시간표를 Google 계정으로 복사해요.', confirm: '가져오기' });
-      if (ok && client.auth.currentUser?.uid === user.uid) {
-        const result = await store.restoreAccount(guestBackup, null, { emptyOnly: true });
-        if (result.ok) guestBackup = null;
-        else toast(result.error);
-      }
-    }, { kind: 'quiet', wide: true }) : null,
-    button('로그아웃', signOut, { kind: 'plain', wide: true }));
 }
 
 export function openAccount() {

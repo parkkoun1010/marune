@@ -6,7 +6,8 @@
 
 import { makeBlock } from '../engine/usual-week-engine.js';
 import { itemOf, recordId, slotKind, topCategory } from './model.js';
-import { DAY, WEEK, dayKey, daysBetween, mondayOf, parseStamp, stamp, weekMinute, weekPieces } from './time.js';
+import { DAY, WEEK, addDays, dayKey, daysBetween, keyDate, mondayOf, parseStamp, stamp, weekMinute, weekPieces } from './time.js';
+import { weekSlots } from './usual.js';
 
 export const NONE = 'none';
 
@@ -35,10 +36,10 @@ function itemSlotsOn(slots, day) {
 // ---- 보호 일정
 
 /** Whether a 보호 일정 is in force on the date. */
-const inForce = (f, date) => (f.from == null || f.from <= date) && (f.to == null || date <= f.to);
+export const inForce = (f, date) => (f.from == null || f.from <= date) && (f.to == null || date <= f.to);
 
 /**
- * The 보호 일정 of `week` as day pieces, their travel as '이동', in the app's order. A
+ * The 보호 일정 of `week` as day pieces, their travel as '이동' (`travel` set), in the app's order. A
  * block whose end passes midnight goes on into the next day, so last Sunday's sleep reaches this Monday morning.
  */
 export function lifePieces(data, week) {
@@ -48,13 +49,13 @@ export function lifePieces(data, week) {
       const weekday = (offset + 7) % 7;
       if (!f.days.includes(weekday) || !inForce(f, dayKey(week, offset))) continue;
       const base = offset * DAY;
-      const spans = [[f.title, f.start, f.end]];
-      if (f.travelBefore) spans.push(['이동', f.start - f.travelBefore, f.start]);
-      if (f.travelAfter) spans.push(['이동', f.end, f.end + f.travelAfter]);
-      for (const [title, a, z] of spans) {
+      const spans = [[f.title, f.start, f.end, false]];
+      if (f.travelBefore) spans.push(['이동', f.start - f.travelBefore, f.start, true]);
+      if (f.travelAfter) spans.push(['이동', f.end, f.end + f.travelAfter, true]);
+      for (const [title, a, z, travel] of spans) {
         for (let d = 0; d < 7; d++) {
           const s = Math.max(base + a, d * DAY), e = Math.min(base + z, (d + 1) * DAY);
-          if (s < e) out.push({ id: f.id, title, category: f.category, day: d, start: s - d * DAY, end: e - d * DAY });
+          if (s < e) out.push({ id: f.id, title, category: f.category, day: d, start: s - d * DAY, end: e - d * DAY, travel });
         }
       }
     }
@@ -103,34 +104,45 @@ function stampPlans(data, doc, slots, from) {
   return made;
 }
 
-/** `week` stamped whole from the 보통 주 in `data`, the first time it is opened. */
+/** `week` stamped whole from the 보통 주 in force that week, the first time it is opened. */
 export function stampWeek(data, week, at = new Date().toISOString()) {
-  const doc = { week, usual: { slots: structuredClone(data.slots) }, plans: [], stampedAt: at };
+  const doc = { week, usual: { slots: weekSlots(data.slots, week) }, plans: [], stampedAt: at };
   doc.plans = stampPlans(data, doc, doc.usual.slots, 0);
   return doc;
 }
 
-/** Whether the 보통 주 changed since `doc` was stamped. */
-export function usualChanged(data, doc) {
-  const plain = (slots) => [...slots].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    .map((s) => JSON.stringify(s, Object.keys(s).sort())).join('\n');
-  return plain(data.slots) !== plain(doc.usual.slots);
+/**
+ * This week as the app opens or comes back to it (stampUsualWeek): stamped whole the first time, then given only the
+ * stamps it lacks, so it runs at every open. A week stamped before it began (an older app stamped weeks ahead) is
+ * first refilled whole, so the plans nobody touched follow the 보통 주 in force now. `at` is a Date. Null when nothing changes.
+ */
+export function thisWeekDoc(data, week, at) {
+  const doc = data.weeks.find((w) => w.week === week);
+  const slots = weekSlots(data.slots, week);
+  if (!doc) return slots.length ? stampWeek(data, week, at.toISOString()) : null;
+  const early = new Date(doc.stampedAt) < keyDate(week);
+  const base = early ? { ...refillWeek(data, doc, 0), stampedAt: at.toISOString() } : doc;
+  const plans = stampPlans(data, base, slots, 0);
+  if (!early && !plans.length && JSON.stringify(doc.usual.slots) === JSON.stringify(slots)) return null;
+  return { ...base, usual: { slots }, plans: base.plans.concat(plans) };
 }
 
+
 /**
- * 이번 주 다시 채우기: `doc` on the 보통 주 as it is now, from `now` (minutes into the week) on. Stamped plans from
- * `now` on with no record that the 보통 주 no longer gives the same are taken back; what it gives now is stamped.
- * Plans that started, have a record, were moved by the user, or came from a proposal stay.
+ * A save from 이번 주부터 (restampUsualWeek): `doc` on the 보통 주 in force now, from `now` (minutes into the week) on.
+ * Stamped plans from `now` on with no record that the 보통 주 no longer gives the same are taken back; what it gives
+ * now is stamped. Plans that started, have a record, were moved by the user, came from a proposal, or are not
+ * planned (pushed out, cancelled) stay.
  */
 export function refillWeek(data, doc, now) {
   const records = recordMap(data);
-  const slots = structuredClone(data.slots);
+  const slots = weekSlots(data.slots, doc.week);
   const gives = (p) => {
     const s = slots.find((x) => x.id === p.slot);
     return s && slotKind(s) === 'item' && s.item === p.item && s.days.includes(p.day) && s.start === p.start
       && s.end === p.end && takesPart(data, p.item);
   };
-  const plans = doc.plans.filter((p) => p.source !== 'usual' || abs(p) < now || p.pinned
+  const plans = doc.plans.filter((p) => p.source !== 'usual' || p.state !== 'planned' || abs(p) < now || p.pinned
     || records.has(recordId({ kind: 'block', id: p.id })) || gives(p));
   const next = { ...doc, usual: { slots }, plans };
   next.plans = plans.concat(stampPlans(data, next, slots, now));
@@ -162,13 +174,13 @@ function restore(data, doc, eventId, now, others) {
   });
 }
 
-/** Plans under `event`'s pieces that have not started and have no record are pushed out by it. */
-function pushOut(data, doc, event, now) {
+/** Plans under `event`'s pieces that have not started and have no record are pushed out by it, but for `keep`. */
+function pushOut(data, doc, event, now, keep) {
   const records = recordMap(data);
   const pieces = weekPieces(doc.week, event.start, event.end);
   const pushed = [];
   const plans = doc.plans.map((p) => {
-    if (p.state !== 'planned' || abs(p) < now || records.has(recordId({ kind: 'block', id: p.id }))) return p;
+    if (p.state !== 'planned' || abs(p) < now || keep.includes(p.id) || records.has(recordId({ kind: 'block', id: p.id }))) return p;
     if (!pieces.some((e) => meets(e, p))) return p;
     pushed.push(p.id);
     return { ...p, state: 'pushed', by: event.id };
@@ -176,15 +188,30 @@ function pushOut(data, doc, event, now) {
   return { doc: { ...doc, plans }, pushed };
 }
 
-/** 보호 일정 an 일정 stands over, by title: the app asks once before saving it (RP-03). */
+/**
+ * The 보호 일정 an 일정 stands over, as iOS lines them (DirectScheduleConflictText.lifeFrameTitle), so the app asks once
+ * before saving it (RP-03): each occurrence with its whole times, '수업 09:00–12:00', its travel as '수업 이동
+ * 08:30–09:00', a sleep past midnight as '수면 23:00–07:00'; by time, and a line once. A 유동 one (need) is left out,
+ * as iOS leaves out flexibleProtected.
+ */
 export function lifeUnder(data, event) {
-  const titles = new Set();
-  const last = mondayOf(event.end.slice(0, 10));
-  for (let w = mondayOf(event.start.slice(0, 10)); w <= last; w = dayKey(w, 7)) {
-    const pieces = weekPieces(w, event.start, event.end);
-    for (const f of lifePieces(data, w)) if (pieces.some((e) => meets(e, f))) titles.add(f.title);
+  const found = [];
+  // An occurrence from up to two days before reaches past midnight, and travel before one on the next day reaches back.
+  const last = addDays(event.end.slice(0, 10), 1);
+  for (let date = addDays(event.start.slice(0, 10), -2); date <= last; date = addDays(date, 1)) {
+    const weekday = daysBetween(mondayOf(date), date);
+    for (const f of data.life) {
+      if (f.need != null || !f.days.includes(weekday) || !inForce(f, date)) continue;
+      const spans = [[f.title, f.start, f.end]];
+      if (f.travelBefore) spans.push([`${f.title} 이동`, f.start - f.travelBefore, f.start]);
+      if (f.travelAfter) spans.push([`${f.title} 이동`, f.end, f.end + f.travelAfter]);
+      for (const [name, a, z] of spans) {
+        const from = stamp(date, a), to = stamp(date, z);
+        if (from < event.end && event.start < to) found.push({ from, line: `${name} ${from.slice(11)}–${to.slice(11)}` });
+      }
+    }
   }
-  return [...titles];
+  return [...new Set(found.sort((x, y) => (x.from < y.from ? -1 : x.from > y.from ? 1 : 0)).map((x) => x.line))];
 }
 
 /** Whole-week minutes of `stamp` in `doc`'s week, kept inside it. */
@@ -194,12 +221,15 @@ const nowOf = (doc, stamp) => Math.min(WEEK, Math.max(0, weekMinute(doc.week, st
  * Saves `event` (new, or moved when its id exists): 일정 cannot overlap, so another one under it refuses the save.
  * Plans the old time pushed out come back where they can, and the plans the new time covers that have not started
  * and have no record are pushed out. `now` is a stamp. Returns { patch, pushed, restored } or { error, with }: pushed
- * lists the plans it pushes out that were not out already, restored the ones that come back.
+ * lists the plans it pushes out that were not out already, restored the ones that come back. As on iOS, a saved 일정
+ * whose time changes may not start before now ({ error: 'past' }); a new one may be in the past. `keep` lists plans
+ * left planned beside it, as + 일정's 그대로 두기 leaves the plans the user moved or placed.
  */
-export function saveEvent(data, event, now) {
+export function saveEvent(data, event, now, { keep = [] } = {}) {
+  const old = data.events.find((e) => e.id === event.id) ?? null;
+  if (old && (event.start !== old.start || event.end !== old.end) && event.start < now) return { error: 'past' };
   const clash = data.events.find((e) => e.id !== event.id && e.start < event.end && event.start < e.end);
   if (clash) return { error: 'overlap', with: clash };
-  const old = data.events.find((e) => e.id === event.id) ?? null;
   const others = (doc) => eventPieces({ events: data.events.filter((e) => e.id !== event.id) }, doc.week);
   const weeks = [];
   const pushed = [], restored = [], already = new Set();
@@ -212,7 +242,7 @@ export function saveEvent(data, event, now) {
       plans.forEach((p, i) => { if (p !== doc.plans[i]) restored.push(p.id); });
       next = { ...doc, plans };
     }
-    const out = pushOut(data, next, event, n);
+    const out = pushOut(data, next, event, n, keep);
     pushed.push(...out.pushed);
     weeks.push(out.doc);
   }
@@ -221,6 +251,17 @@ export function saveEvent(data, event, now) {
     patch: { put: { events: [event], weeks } },
     pushed: pushed.filter((id) => !already.has(id)), restored: restored.filter((id) => !pushed.includes(id)),
   };
+}
+
+/**
+ * Saves an 일정 at its new time alone (T49, D12): no plan is pushed out or given back, as iOS's drag and 일정 상세
+ * leave the plans where they are until U2; only + 일정's save pushes out. A time that changes may not start before
+ * now ({ error: 'past' }). Whether it may stand there is the caller's to ask (the drag allows overlaps, 일정 상세 does not).
+ */
+export function moveEvent(data, event, now) {
+  const old = data.events.find((e) => e.id === event.id) ?? null;
+  if (old && (event.start !== old.start || event.end !== old.end) && event.start < now) return { error: 'past' };
+  return { patch: { put: { events: [event] } } };
 }
 
 /** Deletes the 일정 `id`; the plans it pushed out come back where nothing stands now and their time has not come. */
@@ -235,6 +276,27 @@ export function deleteEvent(data, id, now) {
     weeks.push({ ...doc, plans });
   }
   return { patch: { put: { weeks }, remove: { events: [id] } }, restored };
+}
+
+/**
+ * The weeks that change when the routines, projects, or tasks `keys` are deleted for good: their plans that have not
+ * started and have no record are cancelled, so none stands unseen in its time and no 일정 gives one back. `now` is a stamp.
+ */
+export function cancelPlansOf(data, keys, now) {
+  const records = recordMap(data);
+  const weeks = [];
+  for (const doc of data.weeks) {
+    const n = nowOf(doc, now);
+    let changed = false;
+    const plans = doc.plans.map((p) => {
+      if (!keys.includes(p.item) || (p.state !== 'planned' && p.state !== 'pushed') || abs(p) < n
+        || records.has(recordId({ kind: 'block', id: p.id }))) return p;
+      changed = true;
+      return { ...p, state: 'cancelled' };
+    });
+    if (changed) weeks.push({ ...doc, plans });
+  }
+  return weeks;
 }
 
 // ---- the week as the engine reads it (readUsualWeek)
@@ -270,7 +332,7 @@ export function readWeek(data, doc, now) {
   const items = models.map((m) => ({
     key: m.key, category: m.category, target: m.kind,
     shortenable: m.kind !== 'routine' && own(m.key).length > 0 && own(m.key).every((s) => s.shortenable),
-    availability: m.availability, travelAfter: 0,
+    availability: m.availability, travelAfter: Math.max(0, ...own(m.key).map((s) => s.travelAfter ?? 0)),
   }));
   const info = Object.fromEntries(models.map((m) => [m.key, { key: m.key, title: m.item.title, category: m.category, kind: m.kind }]));
   const categories = [...new Set(models.map((m) => m.category))]
@@ -304,11 +366,9 @@ export function readWeek(data, doc, now) {
   // This week: 일정, then plans, then 보호 일정. A plan that ended counts by its record.
   const occupying = [];
   const events = {};
-  let eventCount = 0, eventTitle = '';
   for (const e of eventPieces(data, week)) {
     const key = catOrder.has(topCategory(data, e.category)) ? topCategory(data, e.category) : NONE;
     events[key] = (events[key] ?? 0) + e.end - e.start;
-    if (key === NONE) { eventCount += 1; eventTitle = e.title; }
     occupying.push({ block: makeBlock({ day: e.day, start: e.start, end: e.end, kind: 'event', key: e.title }) });
   }
   const unknown = {};
@@ -331,6 +391,15 @@ export function readWeek(data, doc, now) {
     }
     if (done > 0) occupying.push({ block: makeBlock({ day: p.day, start: p.start, end: p.start + done, kind: 'item', key: p.item, source }), plan: p.id });
     if (p.start + done < p.end) occupying.push({ block: makeBlock({ day: p.day, start: p.start + done, end: p.end, kind: 'missed', key: info[p.item].title }) });
+    // A stamped plan carries its slot's travel.
+    const slot = p.source === 'usual' ? data.slots.find((s) => s.id === p.slot) : null;
+    const travel = slot ? [[abs(p) - (slot.travelBefore ?? 0), abs(p)], [p.day * DAY + p.end, p.day * DAY + p.end + (slot.travelAfter ?? 0)]] : [];
+    for (const [a, z] of travel) {
+      for (let d = 0; d < 7; d++) {
+        const s = Math.max(a, d * DAY), e = Math.min(z, (d + 1) * DAY);
+        if (s < e) occupying.push({ block: makeBlock({ day: d, start: s - d * DAY, end: e - d * DAY, kind: 'life', key: '이동' }) });
+      }
+    }
   }
   for (const f of lifePieces(data, week)) occupying.push({ block: makeBlock({ day: f.day, start: f.start, end: f.end, kind: 'life', key: f.title }) });
 
@@ -389,7 +458,7 @@ export function readWeek(data, doc, now) {
 
   return {
     week, now, items, info, categories, usualWeek, blocks, planOf, tasks, deadlines, passed, pushedOut,
-    events, eventTitle: eventCount === 1 ? eventTitle : '일정', unknown,
+    events, unknown,
     categoryInfo: Object.fromEntries(data.categories.map((c) => [c.key, { name: c.name, color: c.color }])),
   };
 }

@@ -1,20 +1,17 @@
-// The Reflect tab (RF-01, RF-02, RF-03): a week, month, quarter, half, or year; 카테고리별 시간 against the 보통 주 and the
-// plan; the 루틴, 프로젝트, and 할 일 cards; and 기록, which opens how blocks ended, 항목별 with 예상 시간 고치기, and
-// 일정별 기록, where a record is corrected. The unit is not kept: leaving Reflect brings it back to this week.
+// The Reflect tab (RF-01, RF-02, RF-03), as iOS's MaruneReflectView: a week, month, quarter, half, or year; 카테고리별
+// 시간; the 루틴, 프로젝트, and 할 일 cards; and one row to 기록, 항목별, and 일정별 기록, screens pushed in the tab. 돌아보기
+// (Plan's 지난주 돌아보기, ReviewView) is here too. The unit is not kept: leaving Reflect brings it back to this week.
 
-import { monthDay } from '../../core/time.js';
-import { refresh } from '../shell.js';
+import { currentTab, go, refresh } from '../shell.js';
 import { store } from '../store.js';
-import { button, h, iconButton, openSheet, row, section, segmented, toast } from '../ui.js';
+import { button, h, iconButton, openSheet, segmented, svg, toast } from '../ui.js';
 import { applyPatch, calibrations } from './logic/calibration.js';
-import { UNITS, isFuture, label, periodOf, previousWith, shift, span } from './logic/period.js';
-import { blocksIn, review } from './logic/review.js';
-import { openRecord } from './record.js';
-import { STATE_NAMES, duration, nowStamp, recordText, when } from './words.js';
+import { UNITS, arrowNames, isFuture, nextWith, periodOf, periodText, previousWith, shift, span } from './logic/period.js';
+import { NEUTRAL, countedSpans, lookBack, review } from './logic/review.js';
+import { STATE_NAMES, dateText, duration, interval, nowStamp } from './words.js';
 
 const view = { unit: 'week', start: null };
 const ROWS = 5;
-const DONE_NOTE = '시간을 적지 않은 완료는 계획한 길이로 셈';
 
 /** Back to this week, as when Reflect is left. */
 export function resetReflect() {
@@ -23,27 +20,45 @@ export function resetReflect() {
 }
 
 const today = () => nowStamp().slice(0, 10);
-const periodNow = () => (view.start ? periodOf(view.unit, view.start) : periodOf(view.unit, today()));
+const periodNow = () => periodOf(view.unit, view.start ?? today());
 
-// ---- colors on the card (DESIGN.md "On Reflect's card"): a mark under 3:1 on #141733 gets a lighter edge
+// ---- parts
 
-function luminance(hex) {
-  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+/** iOS's MaruneSurface: a card, with its title inside when it has one. */
+const card = (title, ...children) => h('section', { class: 'rf-card' }, title ? h('h2', { class: 'rf-card__title' }, title) : null, ...children);
+const footnote = (text) => h('p', { class: 'rf-foot' }, text);
+const empty = (text) => h('p', { class: 'rf-empty' }, text);
+
+function navRow(title, onClick, { detail = null, label = null } = {}) {
+  return h('button', { type: 'button', class: 'rf-nav', 'aria-label': label, onclick: onClick },
+    h('span', { class: 'rf-nav__title' }, title), detail ? h('span', { class: 'rf-nav__detail' }, detail) : null,
+    h('span', { class: 'rf-nav__chevron', 'aria-hidden': 'true' }, svg('next')));
 }
-const CARD = luminance('#141733');
-const lowContrast = (hex) => /^#[0-9a-f]{6}$/i.test(hex) && (luminance(hex) + 0.05) / (CARD + 0.05) < 3;
-function swatchStyle(color) {
-  return lowContrast(color) ? { background: color, boxShadow: 'inset 0 0 0 1px rgba(255, 255, 255, 0.38)' } : { background: color };
+
+/** iOS's MaruneReflectNavigationRow: a row on a card of its own, its detail beside the title. */
+const navCard = (...args) => h('div', { class: 'rf-card rf-card--nav' }, navRow(...args));
+
+/** A row read as one: `label` for screen readers, `children` for the eye. */
+const unit = (label, ...children) => h('div', { class: 'rf-row', role: 'group', 'aria-label': label },
+  ...children.filter(Boolean).map((c) => { c.setAttribute('aria-hidden', 'true'); return c; }));
+
+/** A screen pushed in the tab (iOS's NavigationLink): 이전 and the title inline. It draws again on any change. */
+function push(title, draw) {
+  let api = null;
+  const back = iconButton('back', '이전', () => api.close({ immediate: true }));
+  api = openSheet({
+    title, full: true, pushed: true, className: 'rf-push', headerActions: [back], onClose: () => off(),
+    render: (body, close, sheet) => draw(body, sheet),
+  });
+  const off = store.subscribe(() => api.refresh());
 }
 
-// ---- the period controls
+// ---- the period (R3–R8)
 
 function controls(period, nowS, spans) {
-  const back = previousWith(period, spans);
   const current = span(period, nowS).current;
-  const name = UNITS.find((u) => u[0] === view.unit)[1];
-  const unit = segmented({
+  const back = previousWith(period, spans);
+  const units = segmented({
     options: UNITS, value: view.unit, label: '기간',
     onChange: (u) => {
       // The new unit's period that holds the start of the one shown, or its own current one from the current.
@@ -52,217 +67,283 @@ function controls(period, nowS, spans) {
       refresh();
     },
   });
-  const prev = iconButton('back', `이전 ${name}`, () => { view.start = back.start; refresh(); });
-  const next = iconButton('next', `다음 ${name}`, () => {
-    const forward = shift(period, 1);
-    view.start = span(forward, nowS).current ? null : forward.start;
+  const [backName, nextName] = arrowNames(view.unit);
+  const prev = iconButton('back', backName, () => { view.start = back.start; refresh(); });
+  const next = iconButton('next', nextName, () => {
+    const to = nextWith(period, spans, nowS);
+    view.start = to.start === periodOf(view.unit, today()).start ? null : to.start;
     refresh();
   });
   prev.disabled = !back;
   next.disabled = current;
-  return h('div', { class: 'period' }, unit,
-    h('div', { class: 'period__step' }, prev,
-      h('p', { class: 'period__label' }, label(period, nowS), current ? h('span', { class: 'period__now' }, '진행 중') : null),
-      next));
+  return h('div', { class: 'rf-period' }, units,
+    h('div', { class: 'rf-stepper' }, prev, h('p', { class: 'rf-stepper__label' }, periodText(period, nowS)), next));
 }
 
-// ---- 카테고리별 시간
+// ---- 카테고리별 시간 (R12–R19)
 
-const BASIS_NAMES = { usual: '보통 주', plan: '계획', done: '한 것' };
+/** A part's fill: its 카테고리 color or the neutral, and a 1px edge when the color is under 3:1 on the card. */
+const fill = (color, edge) => ({ background: color ?? NEUTRAL, ...(edge ? { boxShadow: `inset 0 0 0 1px ${edge}` } : {}) });
 
-function shareCard(cat) {
-  const max = Math.max(...cat.bases.map((b) => cat.totals[b]));
-  if (!cat.totals.plan && !cat.totals.usual) {
-    return section('카테고리별 시간', h('p', { class: 'card-empty' }, '이 기간에 계획한 시간 없음'));
-  }
-  const bars = cat.bases.map((b) => h('div', { class: 'share' },
-    h('div', { class: 'share__head' }, h('span', null, BASIS_NAMES[b]), h('span', { class: 'share__total' }, duration(cat.totals[b]))),
-    h('div', { class: 'share__track', role: 'img', 'aria-label': `${BASIS_NAMES[b]} ${duration(cat.totals[b])}` },
-      h('div', { class: 'share__fill', style: { width: `${max ? (cat.totals[b] / max) * 100 : 0}%` } },
-        ...cat.bars[b].map((s) => h('span', { class: 'share__part', style: { flexGrow: String(s.minutes), ...swatchStyle(s.color) } }))))));
-  const head = h('div', { class: 'shares__row shares__row--head', style: { '--cols': String(cat.bases.length) } },
-    h('span'), ...cat.bases.map((b) => h('span', null, BASIS_NAMES[b])));
-  const rows = cat.rows.map((r) => h('div', { class: `shares__row${r.empty ? ' is-empty' : ''}`, style: { '--cols': String(cat.bases.length) } },
-    h('span', { class: 'shares__name' }, h('span', { class: 'swatch', style: r.empty ? { boxShadow: `inset 0 0 0 1.5px ${r.color}` } : swatchStyle(r.color) }), r.name),
-    ...cat.bases.map((b) => h('span', { class: 'shares__pct' }, `${r.percent[b]}%`))));
-  return section('카테고리별 시간', h('div', { class: 'card' }, ...bars, h('div', { class: 'shares' }, head, ...rows), h('p', { class: 'note card-note' }, DONE_NOTE)));
+function areaCard(cat) {
+  const note = footnote('완료는 계획한 길이로 셈 · 보호 일정과 캘린더 일정은 빼고 계산');
+  // Nothing planned: only the sentence and the footnote, as iOS.
+  if (!cat.totals.plan) return card('카테고리별 시간', empty('이 기간에 계획한 시간이 없어요.'), note);
+  const bars = [['plan', '계획'], ['done', '한 것']].map(([basis, name]) => {
+    const total = duration(cat.totals[basis]);
+    const parts = cat.rows.filter((r) => r.minutes[basis] > 0).map((r) => `${r.name} ${r.percent[basis]}%`);
+    return h('div', { class: 'rf-bar', role: 'img', 'aria-label': [`${name} ${total}`, ...parts].join(', ') },
+      h('span', { class: 'rf-bar__name' }, name),
+      h('span', { class: 'rf-bar__track' },
+        ...cat.bars[basis].map((p) => h('span', { class: 'rf-bar__part', style: { flexGrow: String(p.minutes), ...fill(p.color, p.edge) } }))),
+      h('span', { class: 'rf-bar__total' }, total));
+  });
+  const head = h('div', { class: 'rf-share rf-share--head', 'aria-hidden': 'true' }, h('span'), h('span', null, '계획'), h('span', null, '한 것'));
+  const rows = cat.rows.map((r) => h('div', { class: `rf-share${r.empty ? ' is-empty' : ''}`, role: 'group', 'aria-label': `${r.name}, 계획 ${r.percent.plan}%, 한 것 ${r.percent.done}%` },
+    h('span', { class: 'rf-share__name', 'aria-hidden': 'true' },
+      h('span', { class: 'rf-swatch', style: r.empty ? { boxShadow: `inset 0 0 0 1.5px ${r.edge ?? r.color ?? NEUTRAL}` } : fill(r.color, r.edge) }), h('span', null, r.name)),
+    h('span', { class: 'rf-share__pct', 'aria-hidden': 'true' }, `${r.percent.plan}%`),
+    h('span', { class: 'rf-share__pct', 'aria-hidden': 'true' }, `${r.percent.done}%`)));
+  return card('카테고리별 시간', h('div', { class: 'rf-bars' }, ...bars), h('div', { class: 'rf-shares' }, head, ...rows), note);
 }
 
-// ---- 루틴, 프로젝트, 할 일
+// ---- 루틴, 프로젝트, 할 일 (R20–R26)
 
 function routineRow(e) {
-  if (!e.planned) return row({ title: e.title, detail: e.resting ? '쉬는 중' : '이 기간에 계획 없음', muted: true });
-  const extra = [e.resting ? '지금 쉬는 중' : null, e.partial ? `일부 ${e.partial}회` : null].filter(Boolean);
-  return row({ title: e.title, detail: extra.length ? extra.join(', ') : null, trailing: `${e.planned}회 중 ${e.done}회` });
+  const amount = e.planned > 0 ? `${e.planned}회 중 ${e.done}회` : e.resting ? '쉬는 중' : '이 기간에 계획이 없어요';
+  const tokens = [e.resting && e.planned > 0 ? '지금 쉬는 중' : null, e.normal > 0 ? `평소 ${e.normal}` : null, e.partial > 0 ? `일부 ${e.partial}회` : null].filter(Boolean);
+  return unit([e.title, amount, ...tokens].join(', '),
+    h('div', { class: 'rf-row__head' }, h('span', { class: 'rf-row__title' }, e.title), h('span', { class: 'rf-row__amount' }, amount)),
+    tokens.length ? h('p', { class: 'rf-row__detail' }, tokens.join(' · ')) : null);
 }
-
-const dueText = (due, nowS) => {
-  const year = due.slice(0, 4) === nowS.slice(0, 4) ? '' : `${Number(due.slice(0, 4))}년 `;
-  return `${year}${monthDay(due.slice(0, 10))}${due.length > 10 ? ` ${due.slice(11, 16)}` : ''}`;
-};
 
 function projectRow(e, nowS) {
-  const facts = [
-    e.steps ? `할 일 ${e.steps}개 중 ${e.stepsDone}개 끝` : '할 일 없음',
-    e.due ? `마감 ${dueText(e.due, nowS)}` : null,
-    e.stepsOnHold ? `보류 ${e.stepsOnHold}개` : null,
-    e.onHold ? '지금 보류' : null,
-  ].filter(Boolean);
-  return row({ title: e.title, detail: facts.join(', '), trailing: e.hasBlocks ? duration(e.minutes) : null, muted: !e.hasBlocks });
+  const deadline = e.due ? `마감 ${dateText(e.due.slice(0, 10), nowS)}` : null;
+  const steps = e.steps === 0 ? '할 일 없음' : `할 일 ${e.steps}개 중 ${e.stepsDone}개 끝`;
+  const time = duration(e.minutes);
+  const extras = [e.onHold ? '지금 보류' : null, e.stepsOnHold > 0 ? `보류 ${e.stepsOnHold}개` : null].filter(Boolean);
+  const fact = (tag, value) => h('span', { class: 'rf-fact' }, h('span', { class: 'rf-fact__tag' }, tag), h('span', null, value));
+  return unit([e.title, deadline, `지금 ${steps}`, `이 기간 ${time}`, ...extras].filter(Boolean).join(', '),
+    h('div', { class: 'rf-row__head' }, h('span', { class: 'rf-row__title' }, e.title), deadline ? h('span', { class: 'rf-row__amount' }, deadline) : null),
+    h('div', { class: 'rf-facts' }, fact('지금', steps), fact('이 기간', time)),
+    extras.length ? h('p', { class: 'rf-row__detail' }, extras.join(' · ')) : null);
 }
 
-function listCard(title, entries, draw, note = null) {
-  if (!entries.length) return null;
-  const shown = entries.slice(0, ROWS).map(draw);
-  const more = entries.length > ROWS
-    ? row({ title: '모두 보기', trailing: `${entries.length}개`, onClick: () => openSheet({ title, full: true, render: (body) => body.append(section(null, ...entries.map(draw))) }) })
-    : null;
-  const card = section(title, ...shown, more);
-  if (note) card.append(h('p', { class: 'note card-note' }, note));
-  return card;
+/** The 루틴 or 프로젝트 card: five rows and 모두 보기, or, `all`, every row without the title, as its pushed list. */
+function workCard(kind, rows, nowS, all = false) {
+  const title = kind === 'routines' ? '루틴' : '프로젝트';
+  if (!rows.length) return card(all ? null : title, empty(kind === 'routines' ? '이 기간에 루틴이 없어요.' : '이 기간에 프로젝트가 없어요.'));
+  const draw = kind === 'routines' ? routineRow : (e) => projectRow(e, nowS);
+  const more = !all && rows.length > ROWS
+    ? navRow('모두 보기', () => openWorkList(kind), { detail: `${rows.length}개`, label: `${title} 모두 보기, ${rows.length}개` }) : null;
+  return card(all ? null : title, h('div', { class: 'rf-rows' }, ...(all ? rows : rows.slice(0, ROWS)).map(draw), more),
+    kind === 'projects' ? footnote('완료는 계획한 길이로 셈') : null);
 }
 
-function taskCard(t, nowS) {
-  const nearest = t.nearest
-    ? `${t.nearest.titles[0]}${t.nearest.titles.length > 1 ? ` 외 ${t.nearest.titles.length - 1}개` : ''}, ${dueText(t.nearest.due, nowS)}`
-    : '없음';
-  return section('할 일',
-    row({ title: '이 기간에 끝낸 할 일', trailing: `${t.done}개` }),
-    row({ title: '지금 남은 할 일', trailing: `${t.left}개` }),
-    row({ title: '마감 가까운 것', detail: nearest }),
-    h('p', { class: 'note card-note' }, '상태를 완료로 바꾼 할 일만 셈'));
-}
-
-// ---- 기록, 항목별, 일정별
-
-const KINDS = ['done', 'partial', 'missed', 'unknown'];
-
-function recordBar(counts) {
-  const total = KINDS.reduce((a, k) => a + counts[k], 0);
-  return h('div', { class: 'card' },
-    total ? h('div', { class: 'outcome', role: 'img', 'aria-label': KINDS.map((k) => `${STATE_NAMES[k]} ${counts[k]}`).join(', ') },
-      ...KINDS.filter((k) => counts[k]).map((k) => h('span', { class: `outcome__part outcome__part--${k}`, style: { flexGrow: String(counts[k]) } }))) : null,
-    h('div', { class: 'legend' }, ...KINDS.map((k) => h('span', { class: 'legend__item' },
-      h('span', { class: `legend__mark outcome__part--${k}` }), STATE_NAMES[k], h('strong', null, String(counts[k]))))),
-    counts.ongoing ? h('p', { class: 'note' }, `진행 중 ${counts.ongoing}`) : null);
-}
-
-function itemFigures(it) {
-  if (it.kind === 'routine') return KINDS.concat('ongoing').filter((k) => it.counts[k]).map((k) => `${STATE_NAMES[k]} ${it.counts[k]}회`).join(', ');
-  return KINDS.concat('ongoing').filter((k) => it.minutes[k]).map((k) => {
-    if (k === 'partial') return it.partialMinutes ? `일부 ${duration(it.partialMinutes)}` : '일부';
-    return `${STATE_NAMES[k]} ${duration(it.minutes[k])}`;
-  }).join(', ');
-}
-
-function itemRow(it, unit) {
-  const amount = it.kind === 'routine' ? (it.target != null && unit === 'week' ? `목표 ${it.target}회` : `계획 ${it.count}회`) : `계획 ${duration(it.planned)}`;
-  const visual = it.kind === 'routine' && unit === 'week'
-    ? h('div', { class: 'dots', role: 'img', 'aria-label': itemFigures(it) }, ...it.states.map((s) => h('span', { class: `dot outcome__part--${s}` })))
-    : h('div', { class: 'outcome outcome--thin', role: 'img', 'aria-label': itemFigures(it) },
-      ...KINDS.concat('ongoing').filter((k) => it.minutes[k]).map((k) => h('span', { class: `outcome__part outcome__part--${k}`, style: { flexGrow: String(it.minutes[k]) } })));
-  return h('div', { class: 'item' },
-    h('div', { class: 'item__head' }, h('span', { class: 'item__title' }, it.title), h('span', { class: 'item__amount' }, amount)),
-    visual,
-    h('p', { class: 'item__figures' }, itemFigures(it)));
-}
-
-const REASONS = { more: '기록 부족', uneven: '기록마다 걸린 시간이 다름', same: '현재 예상 시간과 같음' };
-
-function calibrationRow(c) {
-  const samples = c.samples.length ? `최근 완료 ${c.samples.length}건: ${c.samples.slice(0, 6).map(duration).join(', ')}${c.samples.length > 6 ? ' …' : ''}` : null;
-  const apply = async () => {
-    const routine = store.data.routines.find((r) => r.key === c.key);
-    if (!routine) return;
-    const out = applyPatch(store.data, routine, c.current, c.suggested);
-    await store.write(out.patch, { undo: '예상 시간 고치기', log: { kind: 'estimate', summary: out.summary } });
-    toast(out.slotsKept ? `${duration(c.suggested)}으로 바꿨어요. 자리가 부족한 보통 주 칸은 그대로 뒀어요.` : `${duration(c.suggested)}으로 바꿨어요.`, {
-      label: '되돌리기', run: async () => { const r = await store.undo(); if (!r.ok) toast('되돌릴 수 없어요.'); },
-    });
-  };
-  return h('div', { class: 'calib' },
-    h('div', { class: 'item__head' }, h('span', { class: 'item__title' }, c.title), h('span', { class: 'item__amount' }, `지금 ${duration(c.current)}`)),
-    samples ? h('p', { class: 'item__figures' }, samples) : null,
-    c.status === 'suggest' && !c.archived
-      ? button(`${duration(c.suggested)}으로 바꾸기`, apply, { kind: 'decide', small: true })
-      : h('p', { class: 'calib__reason' }, c.archived ? '현재 변경할 수 없는 항목' : REASONS[c.status]));
-}
-
-/** A full sheet that reads `period` again whenever the data changes. */
-function periodSheet(title, period, draw) {
-  let off = null;
-  const sheet = openSheet({
-    title, full: true, onClose: () => off?.(),
-    render(body) {
-      const nowS = nowStamp();
-      draw(body, review(store.data, period, nowS), nowS);
-    },
+function openWorkList(kind) {
+  const period = periodNow();
+  push(kind === 'routines' ? '루틴' : '프로젝트', (body) => {
+    const nowS = nowStamp();
+    const r = review(store.data, period, nowS);
+    body.append(workCard(kind, kind === 'routines' ? r.routines : r.projects, nowS, true));
   });
-  off = store.subscribe(() => sheet.refresh());
+}
+
+function tasksCard(t, nowS) {
+  let nearest = '없음';
+  if (t.nearest) {
+    const [first] = t.nearest.titles;
+    nearest = `${t.nearest.titles.length > 1 ? `${first} 외 ${t.nearest.titles.length - 1}개` : first} ${dateText(t.nearest.due, nowS)}`;
+  }
+  const group = (caption, ...lines) => h('div', { class: 'rf-group' }, h('p', { class: 'rf-group__caption' }, caption), ...lines.map((l) => h('p', { class: 'rf-line' }, l)));
+  return card('할 일',
+    group('이 기간', `끝낸 할 일 ${t.done}개`),
+    group('지금', `남은 할 일 ${t.left}개`, `마감 가까운 것 · ${nearest}`),
+    footnote('상태를 완료로 바꾼 할 일만 셈'));
+}
+
+// ---- 기록, 항목별, 일정별 기록 (R27–R40)
+
+const BAR_KINDS = ['done', 'partial', 'missed', 'unknown'];
+
+/** A bar of how blocks ended, each part by its weight; 진행 중 is never in it. */
+function kindBar(weights, size) {
+  return h('span', { class: `rf-kinds rf-kinds--${size}`, 'aria-hidden': 'true' },
+    ...BAR_KINDS.filter((k) => weights[k] > 0).map((k) => h('span', { class: `rf-kind rf-kind--${k}`, style: { flexGrow: String(weights[k]) } })));
+}
+
+/** 기록 (R29): how the counted blocks ended, and the way to 항목별 and 일정별 기록. */
+function openRecords(period) {
+  push('기록', (body) => {
+    const r = review(store.data, period, nowStamp());
+    const c = r.records;
+    body.append(
+      card('기록',
+        BAR_KINDS.some((k) => c[k] > 0) ? kindBar(c, 'record') : null,
+        h('div', { class: 'rf-legend' }, ...BAR_KINDS.map((k) => h('span', { class: 'rf-legend__item' },
+          h('span', { class: `rf-swatch rf-kind--${k}`, 'aria-hidden': 'true' }), STATE_NAMES[k], h('strong', null, String(c[k]))))),
+        c.ongoing ? h('p', { class: 'rf-extra' }, `${STATE_NAMES.ongoing} ${c.ongoing}`) : null),
+      navCard('항목별로 보기', () => openItems(period)),
+      navCard('일정별 기록', () => openFacts(period), { detail: `${r.blocks.length}건` }));
+  });
+}
+
+const KINDS = ['done', 'partial', 'missed', 'unknown', 'ongoing'];
+
+function itemRow(it, unitName) {
+  const aimed = it.target.kind === 'desired' || it.target.kind === 'band';
+  const amount = it.routine ? (aimed ? `목표 ${it.target.desired}회` : `계획 ${it.count}회`) : `계획 ${duration(it.planned)}`;
+  const figures = it.routine
+    ? KINDS.filter((k) => it.counts[k]).map((k) => `${STATE_NAMES[k]} ${it.counts[k]}회`)
+    : KINDS.filter((k) => it.minutes[k] > 0).map((k) => (k !== 'partial' ? `${STATE_NAMES[k]} ${duration(it.minutes[k])}`
+      : it.entered > 0 ? `${STATE_NAMES.partial} ${duration(it.entered)}` : STATE_NAMES.partial));
+  const visual = it.routine && unitName === 'week'
+    ? h('span', { class: 'rf-dots' }, ...it.kinds.map((k) => h('span', { class: `rf-dot rf-kind--${k}` })))
+    : kindBar(it.routine ? it.counts : it.minutes, 'item');
+  return unit([it.title, amount, figures.join(' · ')].filter(Boolean).join(', '),
+    h('div', { class: 'rf-row__head' }, h('span', { class: 'rf-row__title' }, it.title), h('span', { class: 'rf-row__amount' }, amount)),
+    visual,
+    figures.length ? h('p', { class: 'rf-row__detail' }, figures.join(' · ')) : null);
+}
+
+const REASONS = { more: '기록이 더 필요해요', uneven: '기록한 시간이 고르지 않아요', same: '현재 예상과 같아요', locked: '지금은 바꿀 수 없는 항목이에요' };
+
+/** 예상 시간 고치기 (R47–R53): applying reads again, with no notice and no 되돌리기, as iOS. */
+function calibrationRow(c, sheet) {
+  let action = null;
+  if (c.status === 'suggest') {
+    action = button(`${duration(c.suggested)}으로 바꾸기`, async () => {
+      action.disabled = true;
+      const out = applyPatch(store.data, { kind: c.kind, id: c.id }, c.current, c.suggested);
+      if (!out) {
+        toast('기록이 바뀌었어요', { label: '새로 불러오기', run: () => sheet.refresh() });
+        action.disabled = false;
+        return;
+      }
+      try {
+        await store.write(out.patch, { log: { kind: 'estimate', summary: out.summary } });
+      } catch {
+        toast('돌아보기를 불러오지 못했어요.');
+        action.disabled = false;
+      }
+    }, { kind: 'primary', small: true });
+  }
+  return h('div', { class: 'rf-calib' },
+    h('p', { class: 'rf-row__title' }, c.title),
+    h('p', { class: 'rf-calib__current' }, `현재 예상 ${duration(c.current)}`),
+    h('p', { class: 'rf-calib__samples' }, c.samples.length ? `최근 완료 ${c.samples.length}건 · ${c.samples.map(duration).join(' / ')}` : '최근 완료 0건'),
+    h('p', { class: 'rf-calib__proposed' }, c.status === 'suggest' ? `제안 ${duration(c.suggested)}` : `변경 제안 없음 · ${REASONS[c.status]}`),
+    action);
+}
+
+/** The card at the end of 항목별 and 돌아보기, with its title inside, when anything has an estimate. */
+function calibrationCard(sheet) {
+  const rows = calibrations(store.data);
+  return rows.length ? card('예상 시간 고치기', ...rows.map((c) => calibrationRow(c, sheet))) : null;
 }
 
 function openItems(period) {
-  periodSheet('항목별', period, (body, r) => {
-    body.append(r.items.length
-      ? h('div', { class: 'card items' }, ...r.items.map((it) => itemRow(it, period.unit)))
-      : h('p', { class: 'card-empty' }, '이 기간에 계획한 항목 없음'));
-    const cals = calibrations(store.data, r.items.filter((it) => it.kind === 'routine').map((it) => it.key));
-    if (cals.length) body.append(section('예상 시간 고치기', h('div', { class: 'card items' }, ...cals.map(calibrationRow))));
+  push('항목별', (body, sheet) => {
+    const r = review(store.data, period, nowStamp());
+    body.append(...[
+      card(null, r.items.length ? h('div', { class: 'rf-rows' }, ...r.items.map((it) => itemRow(it, period.unit))) : empty('이 기간에 계획한 항목이 없어요.')),
+      calibrationCard(sheet),
+    ].filter(Boolean));
   });
 }
 
-function factRow(b, nowS) {
-  const stateText = b.record ? recordText(b.record) : STATE_NAMES[b.state];
-  const recordable = b.start <= nowS;
-  const rowData = { type: b.kind === 'event' ? 'event' : 'plan', id: b.ref.id, ref: b.ref, title: b.title, start: b.start, end: b.end, minutes: b.minutes, record: b.record };
-  return h(recordable ? 'button' : 'div', { type: recordable ? 'button' : null, class: 'result', onclick: recordable ? () => openRecord(rowData) : null },
-    h('span', { class: `result__mark outcome__part--${b.state}` }),
-    h('span', { class: 'result__body' }, h('span', { class: 'result__title' }, b.title), h('span', { class: 'result__detail' }, when(b.start, b.end, nowS))),
-    h('span', { class: `result__trailing state--${b.state}` }, stateText));
+/** How a block ended: the kind's name, 일부 with the minutes entered. */
+const outcomeText = (b) => (b.kind === 'partial' && b.record?.minutes > 0 ? `${STATE_NAMES.partial} ${duration(b.record.minutes)}` : STATE_NAMES[b.kind]);
+const swatch = (kind) => h('span', { class: `rf-swatch rf-kind--${kind}`, 'aria-hidden': 'true' });
+
+/** A block's line in 일정별 기록: its title and how it ended, and when. Not a button. */
+function factRow(b) {
+  return h('div', { class: 'rf-row' },
+    h('div', { class: 'rf-row__head' }, h('span', { class: 'rf-row__title' }, b.title),
+      h('span', { class: `rf-outcome rf-outcome--${b.kind}` }, swatch(b.kind), outcomeText(b))),
+    h('p', { class: 'rf-row__detail' }, interval(b.start, b.end)));
 }
+
+const unlinkedLine = (count) => (count > 0 ? h('p', { class: 'rf-unlinked' }, `항목에 안 묶인 기록 ${count}건`) : null);
 
 function openFacts(period) {
-  periodSheet('일정별 기록', period, (body, r, nowS) => {
-    body.append(r.blocks.length
-      ? h('div', { class: 'group__body' }, ...r.blocks.map((b) => factRow(b, nowS)))
-      : h('p', { class: 'card-empty' }, '이 기간에 일정 없음'));
+  push('일정별 기록', (body) => {
+    const r = review(store.data, period, nowStamp());
+    body.append(card(null, r.blocks.length ? h('div', { class: 'rf-rows' }, ...r.blocks.map(factRow)) : empty('이 기간에 일정이 없어요.'), unlinkedLine(r.unlinked)));
   });
 }
 
-/** 기록: how the period's blocks ended, with 항목별 and 일정별 기록. 지난주 돌아보기 is this for last week (RF-02). */
-export function openRecords(period, title = '기록') {
-  periodSheet(title, period, (body, r, nowS) => {
-    body.append(
-      h('p', { class: 'note' }, label(period, nowS)),
-      recordBar(r.records),
-      section(null,
-        row({ title: '항목별로 보기', trailing: '›', onClick: () => openItems(period) }),
-        row({ title: '일정별 기록', trailing: `${r.blocks.length}건 ›`, onClick: () => openFacts(period) })));
-  });
+// ---- 돌아보기 (R44–R46)
+
+const STATUS = { exact: '모두 기록됨', provisional: '진행 중', incomplete: '기록 없음 포함' };
+
+function targetText(t) {
+  if (t.kind === 'unknown') return '당시 목표 알 수 없음';
+  if (t.kind === 'none') return '목표 없음';
+  return t.kind === 'band' ? `최소 ${t.minimum}회 · 목표 ${t.desired}회` : `목표 ${t.desired}회`;
 }
 
+function coverageLines(c) {
+  const rest = [['partial', c.partial], ['missed', c.missed], ['unknown', c.unknown], ['ongoing', c.ongoing]].filter(([, n]) => n > 0);
+  if (c.by === 'occurrences') return [`계획 ${c.planned}회`, `${STATE_NAMES.done} ${c.done}회`, ...rest.map(([k, n]) => `${STATE_NAMES[k]} ${n}건`)];
+  return [`계획 ${duration(c.planned)}`, ...(c.done > 0 ? [`${STATE_NAMES.done} ${duration(c.done)}`] : []), ...rest.map(([k, m]) => `${STATE_NAMES[k]} ${duration(m)}`)];
+}
+
+/** 돌아보기, from Plan's 지난주 돌아보기: last week or this week so far, each item against its target, and every block. */
 export function openLastWeek() {
-  openRecords(shift(periodOf('week', today()), -1), '지난주 돌아보기');
+  let which = 'last';
+  push('돌아보기', (body, sheet) => {
+    const nowS = nowStamp();
+    const thisWeek = periodOf('week', nowS.slice(0, 10));
+    const period = which === 'last' ? shift(thisWeek, -1) : thisWeek;
+    const lb = lookBack(store.data, period, nowS);
+    // iOS's two filled buttons: the one chosen in the app's amber, the other gray.
+    const pick = (key, label) => {
+      const b = button(label, () => { which = key; sheet.refresh(); }, { kind: which === key ? 'primary' : 'quiet', small: true });
+      b.setAttribute('aria-pressed', String(which === key));
+      return b;
+    };
+    const commitment = (c) => h('div', { class: 'rf-look__item' },
+      h('p', { class: 'rf-row__title' }, c.title),
+      h('p', { class: 'rf-look__target' }, targetText(c.target)),
+      ...coverageLines(c.coverage).map((line) => h('p', { class: 'rf-look__line' }, line)),
+      h('p', { class: 'rf-row__detail' }, STATUS[c.complete]),
+      c.hasUnknown ? h('p', { class: 'rf-look__line rf-label' }, swatch('unknown'), STATE_NAMES.unknown) : null);
+    // ReviewView's block: its title, when, and how it ended, one under another, for every block of the week.
+    const fact = (b) => h('div', { class: 'rf-look__item' },
+      h('p', { class: 'rf-row__title' }, b.title),
+      h('p', { class: 'rf-look__line rf-look__line--secondary' }, interval(b.start, b.end)),
+      h('p', { class: 'rf-look__line rf-label' }, swatch(b.kind), outcomeText(b)));
+    // ReviewView's sections are cards a little rounder than Reflect's, with their title inside.
+    const section = (node) => { node?.classList.add('rf-card--look'); return node; };
+    // As iOS, 실행 기록 확인 reads the week again and goes back to Plan, where the blocks are recorded.
+    const check = lb.commitments.some((c) => c.hasUnknown)
+      ? button('실행 기록 확인', () => { sheet.close({ immediate: true }); if (currentTab() !== 'plan') go('plan'); else refresh(); }, { kind: 'quiet', small: true })
+      : null;
+    body.append(...[
+      h('div', { class: 'rf-picks' }, pick('last', '지난주'), pick('now', '이번 주 현재까지')),
+      h('div', { class: 'rf-look' }, h('h2', { class: 'rf-look__title' }, which === 'now' ? '이번 주 현재까지' : '지난주 돌아보기'),
+        h('p', { class: 'rf-look__line rf-look__line--secondary' }, periodText(period, nowS))),
+      section(card('계획과 실행', ...(lb.commitments.length ? lb.commitments.map(commitment) : [empty('이 기간에 계획한 항목이 없어요.')]))),
+      section(card('일정별 기록', ...lb.facts.map(fact), unlinkedLine(lb.unlinked), check)),
+      section(calibrationCard(sheet)),
+    ].filter(Boolean));
+  });
 }
 
-// ---- the tab
+// ---- the tab (R1, R2, R11)
 
 export function renderReflect({ root }) {
   const nowS = nowStamp();
-  const data = store.data;
   let period = periodNow();
   if (isFuture(period, nowS)) { view.start = null; period = periodNow(); }
-  const r = review(data, period, nowS);
-  const thisWeek = period.unit === 'week' && span(period, nowS).current;
-  root.append(...[
+  const r = review(store.data, period, nowS);
+  root.append(h('div', { class: 'reflect' },
     h('h1', { class: 'display-title reflect-title' }, 'Reflect'),
-    controls(period, nowS, blocksIn(data, '0000-01-01T00:00', nowS, nowS)),
-    shareCard(r.categories),
-    listCard('루틴', r.routines, routineRow),
-    listCard('프로젝트', r.projects, (e) => projectRow(e, nowS), DONE_NOTE),
-    taskCard(r.tasks, nowS),
-    section(null,
-      row({ title: '기록', detail: '항목별, 일정별', trailing: '›', onClick: () => openRecords(period) }),
-      thisWeek ? row({ title: '지난주 돌아보기', trailing: '›', onClick: openLastWeek }) : null),
-  ].filter(Boolean));
+    controls(period, nowS, countedSpans(store.data)),
+    areaCard(r.categories),
+    workCard('routines', r.routines, nowS),
+    workCard('projects', r.projects, nowS),
+    tasksCard(r.tasks, nowS),
+    navCard('기록 · 항목별 · 일정별', () => openRecords(period), { label: '기록, 항목별, 일정별' })));
 }

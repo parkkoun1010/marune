@@ -6,7 +6,7 @@
 export const SCREENS = [
   {
     id: 'usual-week',
-    caption: '매주 반복하는 보통 주',
+    caption: '매주 반복하는 평소 시간표',
     wanted: '관리 › 보통 주 편집 화면. 월~일 일곱 칸에 루틴·프로젝트 칸, 자유(꼭 쉬는 시간 표시 포함), 완충이 보이게.',
     src: 'assets/app/usual-week.webp', width: 603, height: 1311,
   },
@@ -18,7 +18,7 @@ export const SCREENS = [
   },
   {
     id: 'balance-bars',
-    caption: '보통 주와 이번 주 비교',
+    caption: '평소 시간표와 이번 주 비교',
     wanted: '이번 주 맞추기 시트 위쪽: 카테고리 막대(흰 줄이 보통 주)와 빠진 계획 목록.',
     src: 'assets/app/balance-bars.webp', width: 603, height: 1311,
   },
